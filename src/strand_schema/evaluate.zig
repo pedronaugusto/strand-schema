@@ -301,8 +301,8 @@ pub const Slot = struct {
     /// Where tracked: which members or items it evaluated (its own, and
     /// once settled its successful children's), and for its
     /// `unevaluated*` which of them its subschema found valid.
-    evaluated: std.DynamicBitSetUnmanaged = .{},
-    unevaluated_valid: std.DynamicBitSetUnmanaged = .{},
+    evaluated: std.bit_set.Dynamic = .{},
+    unevaluated_valid: std.bit_set.Dynamic = .{},
     /// Collecting: its keyword location, and the records of why it failed.
     path: []const u8 = "",
     errors: std.ArrayList(u32) = .empty,

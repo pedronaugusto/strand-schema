@@ -110,7 +110,6 @@ pub fn dev(b: *std.Build, tools: type) void {
         .package = "strand_schema",
         .modules = &.{"strand_schema"},
         .program = p.path("ci/consumer.zig"),
-        .packages = &.{ p.dependency("strand", .{}), p.dependency("aegis", .{}), p.dependency("xenoglyph", .{}), p.dependency("uplink", .{}), p.dependency("spectra", .{}), p.dependency("almanac", .{}) },
     });
 }
 

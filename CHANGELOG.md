@@ -17,3 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the hardened profile; ci.yml generated (`bay dev generate`). The hardened and
   hardened-tsan legs pass. The JSON-Schema-Test-Suite, test data and no package, is pinned
   as GitHub's archive of commit 38dea93, the same files under the same hash.
+
+### Changed
+
+- Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.

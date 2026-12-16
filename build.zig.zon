@@ -18,8 +18,8 @@
         // The core it validates over: the events an instance streams, and
         // the formats that read one.
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand#4506032b5c09468bc1eb89214eece1a59beb57dc",
-            .hash = "strand-0.15.0-8LNWVrAzJwCSdpPei9wqF9sYlcFq-AL6_nmCrFS43143",
+            .url = "git+https://github.com/pedronaugusto/strand#efd9337204fd0ddc5bed23c01faeca6c14400a21",
+            .hash = "strand-0.15.0-8LNWVj4zJwCpnH3f8ak9OTX9JnATstrlw7SKiknxhfQ1",
         },
         .aegis = .{
             .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.0#a5e31b494b9a1eda241e9c9dc2b2920a486fe0fe",
@@ -33,14 +33,14 @@
         // uplink's codecs, `uplink.wire`: RFC 3986 and 3987 for URI
         // references and the URI and IRI formats.
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink#74366ee780a03b5eb2253e25fe7efe04cdf73eea",
-            .hash = "uplink-0.10.3-0eVSJk0YHwBbtUULqtTCfLfzs1lPpjQxj1UVe0Ndb-La",
+            .url = "git+https://github.com/pedronaugusto/uplink#ffa77a70e0e423664e71793564f5cab7a66fbe26",
+            .hash = "uplink-0.10.3-0eVSJlFCHwBFnzeBYlaW8_FSQMT0kogzWm5G_0GwyOXp",
         },
         // ECMAScript patterns in linear time: `pattern`,
         // `patternProperties` and the `regex` format.
         .spectra = .{
-            .url = "git+https://github.com/pedronaugusto/spectra#312a5f6b3ae6565f2edfb15cc1af10e0780b6202",
-            .hash = "spectra-0.1.0-t6DGCHcADgD2x7K4dy-Ecxx1l7YDWdMjfhBIenhV1hPS",
+            .url = "git+https://github.com/pedronaugusto/spectra#f87eb1352519cf41418123e03517a232248b11d2",
+            .hash = "spectra-0.1.0-t6DGCM__DQC6Ap5y9N1026mEt9NIHBBflCPAJGplAbiB",
         },
         // RFC 3339's grammar: `date-time`, `date`, `time` and `duration`.
         .almanac = .{
@@ -56,12 +56,12 @@
             .lazy = true,
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#fab26f210fc23c52927effb4df3fabd57ff729bc",
-            .hash = "preflight-0.20.0-LX1ZwsC4KQBU1OTGnSyv5XhWqTV8hUdo3D-bB3c04NiC",
+            .url = "git+https://github.com/pedronaugusto/preflight#4352cd20502d67162de200e72bd6c6c3f32f6fd4",
+            .hash = "preflight-0.20.0-LX1ZwkOJKwCmmZyjEOc6375uACYqYPkE1ij2Rf30jOdj",
         },
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#1f0ff62b777d6db0ca06d627daa30e121c71517f",
-            .hash = "shakedown-0.7.0-BR8U443UHABxOaOoPuWWAPcpB6yZo--Hyq6q_I7hCuOF",
+            .url = "git+https://github.com/pedronaugusto/shakedown#5d278e3ebc36e63bce8042f5a5ae251bdd2fec11",
+            .hash = "shakedown-0.8.0-BR8U40gSHQDdBB4ICK-qnoQ_icweKfeUSnOi8NnzRueh",
         },
     },
 }

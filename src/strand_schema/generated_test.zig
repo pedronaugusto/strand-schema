@@ -49,7 +49,12 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
             const mutated = shakedown.gen.mutated(c.source, &buffer, &.{written});
             if (json.parseLeaky(json.Value, a, mutated, .{})) |_| {} else |_| return;
             const reads = if (json.parseLeaky(T, a, mutated, .{})) |_| true else |_| false;
-            const valid = try decode.validate(testing.io, a, json, .init(mutated), .{ .flag = null });
+            // A number past `Limits.exponent` the validator refuses (`TooLarge`), never
+            // approximated: refused, the document is not accepted.
+            const valid = decode.validate(testing.io, a, json, .init(mutated), .{ .flag = null }) catch |err| switch (err) {
+                error.TooLarge => false,
+                else => return err,
+            };
             if (valid != reads) c.note("{s}: strand reads it {}, the schema says {}", .{ mutated, reads, valid });
             try testing.expectEqual(reads, valid);
         }
@@ -58,6 +63,9 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
 
 test "the schema strand generates for a type takes what strand writes, and exactly what it reads" {
     inline for (.{ Search, Shape, Tree, Mixed }) |T| {
-        try shakedown.check(testing.allocator, {}, property(T), .{ .cases = 1000, .seed = 0x9e7 });
+        // Mixed's: a pair member mutated to 1E4097, past the validator's exponent limit, which
+        // strand refuses too (an f64 it cannot hold).
+        const regressions: []const []const u8 = if (T == Mixed) &.{"0:1:0:32d41:0:0:0:0:0:1:0:1d:45"} else &.{};
+        try shakedown.check(testing.allocator, {}, property(T), .{ .cases = 1000, .seed = 0x9e7, .regressions = regressions });
     }
 }

@@ -20,4 +20,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pins strand 163fb14, where what a JSON parse accepts is fixed when it compiles
+  (`strand.json.Accept`, before `ParseOptions`). `Schema.compile` and `validate` read a
+  JSON document or instance with the default acceptance, strictly, as they read it before;
+  a format with no `Accept` is read with its options alone. Development on preflight
+  f77974d (0.20.1), whose strand this is.
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.

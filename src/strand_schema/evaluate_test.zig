@@ -345,11 +345,11 @@ test "any schema and instance: streaming gives the verdict the specification's t
             try text.appendSlice(a, "]}");
             var compiled = try Schema.compile(testing.allocator, testing.io, strand.json, .init(text.items), .{});
             defer compiled.deinit();
-            const root = try strand.json.parseLeaky(Value, a, text.items, .{});
+            const root = try strand.json.parseLeaky(Value, a, text.items, .{}, .{});
             for (0..8) |_| {
                 var data: std.ArrayList(u8) = .empty;
                 try randomInstance(a, s, &data, 0);
-                const value = try strand.json.parseLeaky(Value, a, data.items, .{});
+                const value = try strand.json.parseLeaky(Value, a, data.items, .{}, .{});
                 const expected = valid(root, value, root);
                 const got = try compiled.validate(testing.io, a, strand.json, .init(data.items), .{ .flag = null });
                 testing.expectEqual(expected, got) catch |err| {

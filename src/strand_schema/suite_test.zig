@@ -259,7 +259,7 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
         var state: std.heap.ArenaAllocator = .init(gpa);
         defer state.deinit();
         const a = state.allocator();
-        const document = try strand.json.parseLeaky(Value, a, file.text, .{ .limits = .sized(file.text.len) });
+        const document = try strand.json.parseLeaky(Value, a, file.text, .{}, .{ .limits = .sized(file.text.len) });
         const cases = member(document.object, "tests").?.array;
         for (cases) |case| {
             const fields = case.object;

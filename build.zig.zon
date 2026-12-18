@@ -18,8 +18,8 @@
         // The core it validates over: the events an instance streams, and
         // the formats that read one.
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand#efd9337204fd0ddc5bed23c01faeca6c14400a21",
-            .hash = "strand-0.15.0-8LNWVj4zJwCpnH3f8ak9OTX9JnATstrlw7SKiknxhfQ1",
+            .url = "git+https://github.com/pedronaugusto/strand#163fb149437a6503855e782e047888e4e08ad7d2",
+            .hash = "strand-0.15.0-8LNWVihxJwDfnyiFW2IAopol-E-zGg8WgTkod0NIyxDN",
         },
         .aegis = .{
             .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.0#a5e31b494b9a1eda241e9c9dc2b2920a486fe0fe",
@@ -56,8 +56,8 @@
             .lazy = true,
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#5c92696b4502200896531a098465ac54beb31015",
-            .hash = "preflight-0.20.0-LX1Zwm7HMQCgHrYWdsazmkLfbH-6BHAZQqvsE7y318DF",
+            .url = "git+https://github.com/pedronaugusto/preflight#f77974d100d06ca6fd0491460e7d68d7642e3832",
+            .hash = "preflight-0.20.0-LX1ZwqA4MwCm2kosZxBivbKlmSZMSodubrzL8J4Yj1_t",
         },
         .shakedown = .{
             .url = "git+https://github.com/pedronaugusto/shakedown#5d278e3ebc36e63bce8042f5a5ae251bdd2fec11",

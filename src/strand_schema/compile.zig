@@ -699,7 +699,7 @@ const testing = std.testing;
 
 fn compiled(arena: std.mem.Allocator, text: []const u8, options: Options) Error!Program {
     const root = try arena.create(Value);
-    root.* = strand.json.parseLeaky(Value, arena, text, .{}) catch return error.Invalid;
+    root.* = strand.json.parseLeaky(Value, arena, text, .{}, .{}) catch return error.Invalid;
     return compile(arena, testing.io, root, options);
 }
 

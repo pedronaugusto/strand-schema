@@ -63,7 +63,10 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     }
     const a = arena.allocator();
     const root = try a.create(strand.json.Value);
-    root.* = Format.parseLeaky(strand.json.Value, a, bytes, .{}) catch |err|
+    // strand's JSON takes what it accepts at compile time, before its
+    // options (strictly, `.{}`); its other formats take their options alone.
+    const parsed = if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, a, bytes, .{}, .{}) else Format.parseLeaky(strand.json.Value, a, bytes, .{});
+    root.* = parsed catch |err|
         return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
 }
@@ -92,13 +95,14 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
     options.limits.depth = s.limits.depth;
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
-        const whole = try Format.parseLeaky(strand.json.Value, scratch, bytes, options);
+        const whole = try if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, scratch, bytes, .{}, options) else Format.parseLeaky(strand.json.Value, scratch, bytes, options);
         at.encoding = canonical.encodeAlloc(scratch, whole, s.limits.exponent) catch |err| return switch (err) {
             error.Invalid => error.TooLarge,
             else => |x| x,
         };
     }
-    try Format.parseLeakySeeded(evaluate.Read{ .e = &e, .at = at }, scratch, bytes, options);
+    const read: evaluate.Read = .{ .e = &e, .at = at };
+    try if (comptime @hasDecl(Format, "Accept")) Format.parseLeakySeeded(read, scratch, bytes, .{}, options) else Format.parseLeakySeeded(read, scratch, bytes, options);
     const valid = at.outcome(0);
     const passed = try scratch.alloc(Downgrade, e.passed.count());
     for (e.passed.keys(), passed) |d, *out| out.* = s.program.downgrades[d];

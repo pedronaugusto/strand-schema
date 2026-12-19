@@ -5,6 +5,7 @@
 //! for `regex`, and the grammars here for the rest. A format strand does not
 //! know is an annotation; every format passes a value that is not a string.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const almanac = @import("almanac");
 const spectra = @import("spectra");
 const wire = @import("uplink.wire");
@@ -92,7 +93,7 @@ test {
 
 test "each format by name, and its recognizer" {
     const a = std.testing.allocator;
-    try std.testing.expectEqual(Kind.date_time, Kind.fromName("date-time").?);
+    try expect.equal(Kind.date_time, Kind.fromName("date-time").?);
     try std.testing.expect(Kind.fromName("color") == null);
     const cases = [_]struct { Kind, []const u8, bool }{
         .{ .date_time, "1963-06-19T08:30:06.283185Z", true },
@@ -111,5 +112,5 @@ test "each format by name, and its recognizer" {
         .{ .regex, "^[a-z]+(?<=x)$", true },
         .{ .regex, "^(abc]", false },
     };
-    for (cases) |c| try std.testing.expectEqual(c[2], try check(a, c[0], c[1]));
+    for (cases) |c| try expect.equal(c[2], try check(a, c[0], c[1]));
 }

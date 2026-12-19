@@ -100,6 +100,7 @@ pub fn string(gpa: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8) Er
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn encoded(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
     const value = try strand.json.parseLeaky(Value, arena, text, .{}, .{});
@@ -143,7 +144,7 @@ test "a number past the exponent bound is refused" {
     defer state.deinit();
     const a = state.allocator();
     const value = try strand.json.parseLeaky(Value, a, "1e5000", .{}, .{});
-    try testing.expectError(error.TooLarge, encodeAlloc(a, value, 4096));
+    try expect.failure(error.TooLarge, encodeAlloc(a, value, 4096));
 }
 
 test "any two values: the same encoding exactly when JSON Schema calls them equal" {
@@ -282,7 +283,7 @@ test "any two values: the same encoding exactly when JSON Schema calls them equa
             const x2 = try encodedOf(a, case.source, x);
             try testing.expectEqualStrings(x1, x2);
             const y1 = try encodedOf(a, case.source, y);
-            try testing.expectEqual(equal(x, y), std.mem.eql(u8, x1, y1));
+            try expect.equal(equal(x, y), std.mem.eql(u8, x1, y1));
         }
     }.one, .{ .cases = 5000, .seed = 0xca0 });
 }

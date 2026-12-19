@@ -10,6 +10,7 @@ const Schema = @import("Schema.zig");
 const Dialect = @import("dialect.zig").Dialect;
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const gen = shakedown.gen;
 
 /// Schemas the mutations start from: every keyword family, references,
@@ -75,13 +76,13 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
                 error.TooLarge, error.TooManyFrames, error.TooDeep => return,
                 else => return err,
             };
-            try testing.expectEqual(flag, basic);
+            try expect.equal(flag, basic);
             // An invalid verdict says why, unless no record is allowed; a valid
             // one has none.
             if (compiled.limits.errors == 0) {
-                try testing.expectEqual(0, errors.records.len);
+                try expect.equal(0, errors.records.len);
             } else {
-                try testing.expectEqual(basic, errors.records.len == 0);
+                try expect.equal(basic, errors.records.len == 0);
             }
             try testing.expect(errors.records.len <= compiled.limits.errors);
         }

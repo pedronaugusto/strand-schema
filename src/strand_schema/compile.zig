@@ -696,6 +696,7 @@ fn keys(arena: std.mem.Allocator, v: *const Value) Error![]const []const u8 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn compiled(arena: std.mem.Allocator, text: []const u8, options: Options) Error!Program {
     const root = try arena.create(Value);
@@ -719,10 +720,10 @@ test "keywords compile to instructions, cheapest first, what depends on siblings
         \\{"unevaluatedProperties": false, "properties": {"a": true}, "allOf": [{"type": "string"}],
         \\ "type": "object", "required": ["a"], "enum": [{"a": 1}], "title": "ignored", "x-unknown": 1}
     , .{});
-    try testing.expectEqualSlices(Keyword, &.{ .type, .required, .@"enum", .properties, .all_of, .unevaluated_properties }, try keywordsOf(a, &p, p.root));
+    try expect.equalSlices(Keyword, &.{ .type, .required, .@"enum", .properties, .all_of, .unevaluated_properties }, try keywordsOf(a, &p, p.root));
     // `true` and `false` decide alone.
     const props = p.instructionsOf(p.root)[3].op.properties;
-    try testing.expectEqual(.any, p.node(props[0].node).verdict);
+    try expect.equal(.any, p.node(props[0].node).verdict);
 }
 
 test "each draft's keywords: draft-07's $ref hides its siblings, items as an array, dependencies" {
@@ -739,27 +740,27 @@ test "each draft's keywords: draft-07's $ref hides its siblings, items as an arr
         \\   "x": {"$defs": {"no": 1}, "prefixItems": [true], "dependentRequired": {"a": ["b"]}}}}
     , .{});
     const props = seven.instructionsOf(seven.root)[0].op.properties;
-    try testing.expectEqualSlices(Keyword, &.{.ref}, try keywordsOf(a, &seven, props[0].node));
+    try expect.equalSlices(Keyword, &.{.ref}, try keywordsOf(a, &seven, props[0].node));
     const t = seven.instructionsOf(props[1].node);
-    try testing.expectEqual(2, t.len);
-    try testing.expectEqual(2, t[0].op.prefix_items.len);
-    try testing.expectEqual(2, t[1].op.items.from);
+    try expect.equal(2, t.len);
+    try expect.equal(2, t[0].op.prefix_items.len);
+    try expect.equal(2, t[1].op.items.from);
     const d = seven.instructionsOf(props[2].node);
-    try testing.expectEqual(1, d[0].op.dependent_required.len);
-    try testing.expectEqual(1, d[1].op.dependent_schemas.len);
+    try expect.equal(1, d[0].op.dependent_required.len);
+    try expect.equal(1, d[1].op.dependent_schemas.len);
     // 2019-09 and 2020-12 keywords are unknown to draft-07.
-    try testing.expectEqual(0, seven.instructionsOf(props[3].node).len);
+    try expect.equal(0, seven.instructionsOf(props[3].node).len);
     // 2020-12: `items` after `prefixItems`, `additionalItems` unknown.
     const twenty = try compiled(a,
         \\{"prefixItems": [true, true, true], "items": false, "additionalItems": false, "contains": true, "minContains": 2, "maxContains": 4}
     , .{});
     const ops = twenty.instructionsOf(twenty.root);
-    try testing.expectEqual(3, ops.len);
+    try expect.equal(3, ops.len);
     for (ops) |ins| switch (ins.op) {
-        .items => |it| try testing.expectEqual(3, it.from),
+        .items => |it| try expect.equal(3, it.from),
         .contains => |ct| {
-            try testing.expectEqual(2, ct.min);
-            try testing.expectEqual(4, ct.max.?);
+            try expect.equal(2, ct.min);
+            try expect.equal(4, ct.max.?);
         },
         .prefix_items => {},
         else => return error.TestUnexpectedResult,
@@ -774,10 +775,10 @@ test "numbers stay exact, counts may be written 2.0, and a bound past u64 satura
         \\{"minimum": 1e-400, "maxLength": 2.0, "minItems": 1e30, "multipleOf": 0.01}
     , .{});
     for (p.instructionsOf(p.root)) |ins| switch (ins.op) {
-        .minimum => |m| try testing.expectEqual(-400, m.exponent),
-        .max_length => |n| try testing.expectEqual(2, n),
-        .min_items => |n| try testing.expectEqual(std.math.maxInt(u64), n),
-        .multiple_of => |m| try testing.expectEqual(-2, m.exponent),
+        .minimum => |m| try expect.equal(-400, m.exponent),
+        .max_length => |n| try expect.equal(2, n),
+        .min_items => |n| try expect.equal(std.math.maxInt(u64), n),
+        .multiple_of => |m| try expect.equal(-2, m.exponent),
         else => return error.TestUnexpectedResult,
     };
     const refused = [_][]const u8{
@@ -787,8 +788,8 @@ test "numbers stay exact, counts may be written 2.0, and a bound past u64 satura
         "{\"minimum\": \"1\"}", "{\"uniqueItems\": 1}",  "{\"$ref\": 1}",
         "{\"not\": []}",        "{\"enum\": 1}",
     };
-    for (refused) |text| try testing.expectError(error.Invalid, compiled(a, text, .{}));
-    try testing.expectError(error.TooLarge, compiled(a, "{\"maximum\": 1e5000}", .{}));
+    for (refused) |text| try expect.failure(error.Invalid, compiled(a, text, .{}));
+    try expect.failure(error.TooLarge, compiled(a, "{\"maximum\": 1e5000}", .{}));
 }
 
 test "references resolve to nodes, recursion through the instance compiles, and a cycle in place is refused" {
@@ -800,7 +801,7 @@ test "references resolve to nodes, recursion through the instance compiles, and 
         \\{"$defs": {"node": {"properties": {"children": {"items": {"$ref": "#/$defs/node"}}}}}, "$ref": "#/$defs/node"}
     , .{});
     const target = tree.instructionsOf(tree.root)[0].op.ref;
-    try testing.expectEqual(.keywords, tree.node(target).verdict);
+    try expect.equal(.keywords, tree.node(target).verdict);
     const cycles = [_][]const u8{
         "{\"$ref\": \"#\"}",
         "{\"allOf\": [{\"$ref\": \"#\"}]}",
@@ -811,18 +812,18 @@ test "references resolve to nodes, recursion through the instance compiles, and 
     };
     for (cycles) |text| {
         var d: Diagnostic = .{};
-        try testing.expectError(error.ReferenceCycle, compiled(a, text, .{ .diagnostics = &d }));
+        try expect.failure(error.ReferenceCycle, compiled(a, text, .{ .diagnostics = &d }));
         try testing.expect(d.location().len > 0);
     }
     // A chain in place past the bound.
-    try testing.expectError(error.TooLarge, compiled(a,
+    try expect.failure(error.TooLarge, compiled(a,
         \\{"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/c"}, "c": true}, "$ref": "#/$defs/a"}
     , .{ .limits = .{ .reference_chain = 3 } }));
     _ = try compiled(a,
         \\{"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/c"}, "c": true}, "$ref": "#/$defs/a"}
     , .{ .limits = .{ .reference_chain = 4 } });
-    try testing.expectError(error.UnresolvedReference, compiled(a, "{\"$ref\": \"#/$defs/none\"}", .{}));
-    try testing.expectError(error.UnresolvedReference, compiled(a, "{\"$ref\": \"http://e.com/remote.json\"}", .{}));
+    try expect.failure(error.UnresolvedReference, compiled(a, "{\"$ref\": \"#/$defs/none\"}", .{}));
+    try expect.failure(error.UnresolvedReference, compiled(a, "{\"$ref\": \"http://e.com/remote.json\"}", .{}));
 }
 
 test "every embedded meta-schema compiles, each in its own draft" {
@@ -869,14 +870,14 @@ test "vocabularies: a custom meta-schema's $vocabulary decides which keywords ar
     const p = try compiled(a,
         \\{"$schema": "http://localhost:1234/no-validation.json", "minimum": 5, "properties": {"a": {"maximum": 1}}}
     , .{ .loader = &table.loader });
-    try testing.expectEqualSlices(Keyword, &.{.properties}, try keywordsOf(a, &p, p.root));
+    try expect.equalSlices(Keyword, &.{.properties}, try keywordsOf(a, &p, p.root));
     const inner = p.instructionsOf(p.root)[0].op.properties[0].node;
-    try testing.expectEqual(0, p.instructionsOf(inner).len);
-    try testing.expectError(error.UnsupportedVocabulary, compiled(a, "{\"$schema\": \"http://localhost:1234/custom-required.json\"}", .{ .loader = &table.loader }));
+    try expect.equal(0, p.instructionsOf(inner).len);
+    try expect.failure(error.UnsupportedVocabulary, compiled(a, "{\"$schema\": \"http://localhost:1234/custom-required.json\"}", .{ .loader = &table.loader }));
     const optional = try compiled(a, "{\"$schema\": \"http://localhost:1234/custom-optional.json\", \"minimum\": 1, \"items\": false}", .{ .loader = &table.loader });
-    try testing.expectEqualSlices(Keyword, &.{.minimum}, try keywordsOf(a, &optional, optional.root));
-    try testing.expectError(error.UnknownDialect, compiled(a, "{\"$schema\": \"http://localhost:1234/none.json\"}", .{ .loader = &table.loader }));
-    try testing.expectError(error.UnknownDialect, compiled(a, "{\"$schema\": \"http://json-schema.org/draft-04/schema#\"}", .{}));
+    try expect.equalSlices(Keyword, &.{.minimum}, try keywordsOf(a, &optional, optional.root));
+    try expect.failure(error.UnknownDialect, compiled(a, "{\"$schema\": \"http://localhost:1234/none.json\"}", .{ .loader = &table.loader }));
+    try expect.failure(error.UnknownDialect, compiled(a, "{\"$schema\": \"http://json-schema.org/draft-04/schema#\"}", .{}));
 }
 
 test "a diagnostic names the keyword where compiling stopped" {
@@ -884,9 +885,9 @@ test "a diagnostic names the keyword where compiling stopped" {
     defer state.deinit();
     const a = state.allocator();
     var d: Diagnostic = .{};
-    try testing.expectError(error.Invalid, compiled(a, "{\"properties\": {\"a~b\": {\"type\": 5}}}", .{ .diagnostics = &d }));
+    try expect.failure(error.Invalid, compiled(a, "{\"properties\": {\"a~b\": {\"type\": 5}}}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("urn:strand:schema#/properties/a~0b/type", d.location());
-    try testing.expectError(error.UnresolvedReference, compiled(a, "{\"$id\": \"http://e.com/s\", \"$ref\": \"other.json\"}", .{ .diagnostics = &d }));
+    try expect.failure(error.UnresolvedReference, compiled(a, "{\"$id\": \"http://e.com/s\", \"$ref\": \"other.json\"}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("http://e.com/other.json", d.location());
 }
 
@@ -962,7 +963,7 @@ test "any graph of references: refused exactly when one applies a schema again i
                 if (reach[i][i]) break true;
             } else false;
             const result = compiled(a, text.items, .{});
-            if (cycle) return testing.expectError(error.ReferenceCycle, result);
+            if (cycle) return expect.failure(error.ReferenceCycle, result);
             _ = try result;
         }
     }.one, .{ .cases = 3000, .seed = 0xc1c1e });

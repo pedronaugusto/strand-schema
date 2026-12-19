@@ -267,34 +267,35 @@ pub fn shape(d: Dialect, text: []const u8) ?Shape {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a dialect is named by its meta-schema's URI, with or without the empty fragment" {
-    try testing.expectEqual(Dialect.draft7, Dialect.fromUri("http://json-schema.org/draft-07/schema#").?);
-    try testing.expectEqual(Dialect.draft7, Dialect.fromUri("http://json-schema.org/draft-07/schema").?);
-    try testing.expectEqual(Dialect.draft2020_12, Dialect.fromUri("https://json-schema.org/draft/2020-12/schema").?);
-    try testing.expectEqual(Dialect.draft2019_09, Dialect.fromUri("https://json-schema.org/draft/2019-09/schema#").?);
+    try expect.equal(Dialect.draft7, Dialect.fromUri("http://json-schema.org/draft-07/schema#").?);
+    try expect.equal(Dialect.draft7, Dialect.fromUri("http://json-schema.org/draft-07/schema").?);
+    try expect.equal(Dialect.draft2020_12, Dialect.fromUri("https://json-schema.org/draft/2020-12/schema").?);
+    try expect.equal(Dialect.draft2019_09, Dialect.fromUri("https://json-schema.org/draft/2019-09/schema#").?);
     try testing.expect(Dialect.fromUri("http://json-schema.org/draft-04/schema#") == null);
 }
 
 test "each draft's keywords, and the vocabularies they belong to" {
     try testing.expect(keyword(.draft7, "$defs") == null);
-    try testing.expectEqual(Keyword.definitions, keyword(.draft7, "definitions").?[0]);
+    try expect.equal(Keyword.definitions, keyword(.draft7, "definitions").?[0]);
     try testing.expect(keyword(.draft2020_12, "definitions") == null);
     try testing.expect(keyword(.draft2020_12, "additionalItems") == null);
-    try testing.expectEqual(Vocabulary.unevaluated, keyword(.draft2020_12, "unevaluatedItems").?[1]);
-    try testing.expectEqual(Vocabulary.applicator, keyword(.draft2019_09, "unevaluatedItems").?[1]);
+    try expect.equal(Vocabulary.unevaluated, keyword(.draft2020_12, "unevaluatedItems").?[1]);
+    try expect.equal(Vocabulary.applicator, keyword(.draft2019_09, "unevaluatedItems").?[1]);
     try testing.expect(keyword(.draft2019_09, "$dynamicRef") == null);
     try testing.expect(keyword(.draft2020_12, "$recursiveRef") == null);
-    try testing.expectEqual(Vocabulary.format_annotation, keyword(.draft2020_12, "format").?[1]);
+    try expect.equal(Vocabulary.format_annotation, keyword(.draft2020_12, "format").?[1]);
     try testing.expect(keyword(.draft2020_12, "x-unknown") == null);
     // Every keyword spelled once, and named back as spelled.
     for (spellings) |s| try testing.expectEqualStrings(s[0], s[1].name());
-    try testing.expectEqual(std.enums.values(Keyword).len, spellings.len);
+    try expect.equal(std.enums.values(Keyword).len, spellings.len);
 }
 
 test "vocabularies: each draft's URIs, and what its own meta-schema turns on" {
-    try testing.expectEqual(Vocabulary.validation, vocabularyFromUri(.draft2020_12, "https://json-schema.org/draft/2020-12/vocab/validation").?);
-    try testing.expectEqual(Vocabulary.format, vocabularyFromUri(.draft2019_09, "https://json-schema.org/draft/2019-09/vocab/format").?);
+    try expect.equal(Vocabulary.validation, vocabularyFromUri(.draft2020_12, "https://json-schema.org/draft/2020-12/vocab/validation").?);
+    try expect.equal(Vocabulary.format, vocabularyFromUri(.draft2019_09, "https://json-schema.org/draft/2019-09/vocab/format").?);
     try testing.expect(vocabularyFromUri(.draft2019_09, "https://json-schema.org/draft/2019-09/vocab/unevaluated") == null);
     try testing.expect(vocabularyFromUri(.draft2020_12, "https://json-schema.org/draft/2020-12/vocab/format") == null);
     try testing.expect(vocabularyFromUri(.draft2020_12, "http://example.com/vocab/custom") == null);

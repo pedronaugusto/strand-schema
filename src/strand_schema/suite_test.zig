@@ -12,6 +12,7 @@
 //! not pass are named in `skipped` with their reasons. The suite is fetched by
 //! the build, for the tests alone.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const strand = @import("strand");
 const suite = @import("json_schema_suite");
 const Schema = @import("Schema.zig");
@@ -358,5 +359,5 @@ test "the JSON-Schema-Test-Suite, draft-07, 2019-09 and 2020-12" {
         std.debug.print("{s} formats {s}: {d} passed, {d} refused as named, {d} skipped as named, {d} failed; {d} as YAML, {d} as TOML\n", .{ @tagName(d), @tagName(mode), tally.passed, tally.refused, tally.skipped, tally.failed, tally.yaml, tally.toml });
         failed += tally.failed;
     };
-    try std.testing.expectEqual(0, failed);
+    try expect.equal(0, failed);
 }

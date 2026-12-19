@@ -194,6 +194,7 @@ fn bigMultiple(gpa: std.mem.Allocator, a_digits: []const u8, b_digits: []const u
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn parsed(text: []const u8, buffer: []u8) !Decimal {
     return parse(text, buffer, 4096);
@@ -204,16 +205,16 @@ test "a number reads to its digits and exponent, zeros out" {
     const d = try parsed("-120.4500e3", &buf);
     try testing.expect(d.negative);
     try testing.expectEqualStrings("12045", d.digits);
-    try testing.expectEqual(@as(i32, 1), d.exponent);
+    try expect.equal(@as(i32, 1), d.exponent);
     try testing.expect((try parsed("-0.0e10", &buf)).isZero());
     try testing.expect((try parsed("1.0", &buf)).isInteger());
     try testing.expect(!(try parsed("1.5", &buf)).isInteger());
     try testing.expect((try parsed("1e400", &buf)).isInteger());
-    for ([_][]const u8{ "", "-", "01", "1.", ".5", "1e", "1e+", "+1", "1.5.5", "0x10", "1 ", "NaN" }) |bad| try testing.expectError(error.Invalid, parsed(bad, &buf));
-    try testing.expectError(error.TooLarge, parsed("1e4097", &buf));
-    try testing.expectError(error.TooLarge, parsed("1e-4097", &buf));
-    try testing.expectError(error.TooLarge, parsed("1e99999999999999999999", &buf));
-    try testing.expectError(error.TooLarge, parsed("12e4096", &buf));
+    for ([_][]const u8{ "", "-", "01", "1.", ".5", "1e", "1e+", "+1", "1.5.5", "0x10", "1 ", "NaN" }) |bad| try expect.failure(error.Invalid, parsed(bad, &buf));
+    try expect.failure(error.TooLarge, parsed("1e4097", &buf));
+    try expect.failure(error.TooLarge, parsed("1e-4097", &buf));
+    try expect.failure(error.TooLarge, parsed("1e99999999999999999999", &buf));
+    try expect.failure(error.TooLarge, parsed("12e4096", &buf));
 }
 
 test "numbers order exactly, 1.0 equal to 1" {
@@ -225,7 +226,7 @@ test "numbers order exactly, 1.0 equal to 1" {
         .{ "99", "1e2", .lt },            .{ "1.25", "1.2", .gt },                                                      .{ "1e-400", "0", .gt },
         .{ "-1e-400", "0", .lt },         .{ "123456789012345678901234567890", "123456789012345678901234567891", .lt },
     };
-    for (cases) |c| try testing.expectEqual(c[2], (try parsed(c[0], &b1)).order(try parsed(c[1], &b2)));
+    for (cases) |c| try expect.equal(c[2], (try parsed(c[0], &b1)).order(try parsed(c[1], &b2)));
 }
 
 test "multipleOf at the exponents' ends and past 38 digits" {
@@ -242,7 +243,7 @@ test "multipleOf at the exponents' ends and past 38 digits" {
     };
     for (cases) |c| {
         const got = try (try parsed(c[0], &b1)).multipleOf(try parsed(c[1], &b2), testing.allocator);
-        testing.expectEqual(c[2], got) catch |err| {
+        expect.equal(c[2], got) catch |err| {
             std.debug.print("{s} multipleOf {s}\n", .{ c[0], c[1] });
             return err;
         };
@@ -277,14 +278,14 @@ test "property: multipleOf and order agree with exact big-integer arithmetic" {
             defer ai.deinit();
             var bi = try scaled(gpa, b_text[0..b_len], q - low);
             defer bi.deinit();
-            try testing.expectEqual(ai.order(bi), a.order(b));
+            try expect.equal(ai.order(bi), a.order(b));
             if (b.isZero()) return;
             var quotient = try Managed.init(gpa);
             defer quotient.deinit();
             var r = try Managed.init(gpa);
             defer r.deinit();
             try quotient.divTrunc(&r, &ai, &bi);
-            try testing.expectEqual(r.eqlZero(), try a.multipleOf(b, gpa));
+            try expect.equal(r.eqlZero(), try a.multipleOf(b, gpa));
         }
 
         fn digitsInto(s: *shakedown.Source, out: []u8, most: usize) usize {

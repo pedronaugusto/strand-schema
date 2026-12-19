@@ -9,6 +9,7 @@ const text = @import("formats/text.zig");
 const Pointer = @import("Location.zig");
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const gen = shakedown.gen;
 
 fn pick(s: *shakedown.Source, alphabet: []const u8) u8 {
@@ -27,7 +28,7 @@ test "ipv4: a dotted-quad exactly as RFC 2673 writes one" {
             var any: [16]u8 = undefined;
             const n = gen.intRange(s, usize, 0, any.len);
             for (any[0..n]) |*c| c.* = pick(s, "0123456789..");
-            try testing.expectEqual(model(any[0..n]), net.isIpv4(any[0..n]));
+            try expect.equal(model(any[0..n]), net.isIpv4(any[0..n]));
         }
 
         /// Four dec-octets: `0`, or 1 to 3 digits not beginning with 0, at most 255.
@@ -157,7 +158,7 @@ test "uuid and json-pointer: random strings get RFC 9562's and RFC 6901's verdic
                 else => if (gen.intRange(s, u8, 0, 40) == 0) pick(s, "g-") else pick(s, "0123456789abcdefABCDEF"),
             };
             const n = if (gen.intRange(s, u8, 0, 10) == 0) gen.intRange(s, usize, 0, 35) else 36;
-            try testing.expectEqual(uuidModel(u[0..n]), text.isUuid(u[0..n]));
+            try expect.equal(uuidModel(u[0..n]), text.isUuid(u[0..n]));
             // A pointer written from tokens, escapes and all: accepted.
             var w: std.Io.Writer.Allocating = .init(testing.allocator);
             defer w.deinit();
@@ -172,7 +173,7 @@ test "uuid and json-pointer: random strings get RFC 9562's and RFC 6901's verdic
             var p: [10]u8 = undefined;
             const pn = gen.intRange(s, usize, 0, p.len);
             for (p[0..pn]) |*c| c.* = pick(s, "/~01a");
-            try testing.expectEqual(pointerModel(p[0..pn]), text.isJsonPointer(p[0..pn]));
+            try expect.equal(pointerModel(p[0..pn]), text.isJsonPointer(p[0..pn]));
         }
 
         fn uuidModel(t: []const u8) bool {

@@ -12,6 +12,7 @@ const Schema = @import("Schema.zig");
 const Value = strand.json.Value;
 const Member = strand.core.Pair([]const u8, Value);
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const names = [_][]const u8{ "a", "b", "c" };
 
@@ -352,7 +353,7 @@ test "any schema and instance: streaming gives the verdict the specification's t
                 const value = try strand.json.parseLeaky(Value, a, data.items, .{}, .{});
                 const expected = valid(root, value, root);
                 const got = try compiled.validate(testing.io, a, strand.json, .init(data.items), .{ .flag = null });
-                testing.expectEqual(expected, got) catch |err| {
+                expect.equal(expected, got) catch |err| {
                     std.debug.print("schema {s}\ninstance {s}\n", .{ text.items, data.items });
                     return err;
                 };
@@ -360,8 +361,8 @@ test "any schema and instance: streaming gives the verdict the specification's t
                 // why, each record's instance location a value in the
                 // instance and its keyword location one in the schema.
                 var errors: Schema.Errors = .{};
-                try testing.expectEqual(got, try compiled.validate(testing.io, a, strand.json, .init(data.items), .{ .basic = &errors }));
-                try testing.expectEqual(got, errors.records.len == 0);
+                try expect.equal(got, try compiled.validate(testing.io, a, strand.json, .init(data.items), .{ .basic = &errors }));
+                try expect.equal(got, errors.records.len == 0);
                 for (errors.records) |r| {
                     try testing.expect(resolves(value, r.instance_location));
                     try testing.expect(std.mem.startsWith(u8, r.absolute_keyword_location, "urn:strand:schema#"));

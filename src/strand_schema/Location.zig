@@ -104,6 +104,7 @@ pub fn arrayIndex(token: []const u8) ?usize {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a location writes as RFC 6901's pointer, escapes and all" {
     var l: Location = .{};
@@ -138,10 +139,10 @@ test "RFC 6901's examples read as their tokens" {
         try testing.expectEqualStrings(c[1], last);
     }
     var whole = try tokens("");
-    try testing.expectEqual(null, whole.next(&buf));
-    for ([_][]const u8{ "foo", "/a~", "/a~2", "/~" }) |bad| try testing.expectError(error.InvalidPointer, tokens(bad));
-    try testing.expectEqual(@as(?usize, 0), arrayIndex("0"));
-    try testing.expectEqual(@as(?usize, 12), arrayIndex("12"));
-    try testing.expectEqual(@as(?usize, null), arrayIndex("01"));
-    try testing.expectEqual(@as(?usize, null), arrayIndex("-1"));
+    try expect.equal(null, whole.next(&buf));
+    for ([_][]const u8{ "foo", "/a~", "/a~2", "/~" }) |bad| try expect.failure(error.InvalidPointer, tokens(bad));
+    try expect.equal(@as(?usize, 0), arrayIndex("0"));
+    try expect.equal(@as(?usize, 12), arrayIndex("12"));
+    try expect.equal(@as(?usize, null), arrayIndex("01"));
+    try expect.equal(@as(?usize, null), arrayIndex("-1"));
 }

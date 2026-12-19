@@ -406,6 +406,7 @@ fn splitFragment(text: []const u8) Parts {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// `text` read as a document on `arena`.
 fn document(arena: std.mem.Allocator, text: []const u8) !*const Value {
@@ -435,8 +436,8 @@ test "every reference in the embedded meta-schemas resolves" {
     var r: Registry = .init(state.allocator(), testing.io, null, .{});
     for (metaschemas.all) |d| _ = try r.lookup(default_base, d.uri, .draft2020_12);
     // Each document's own `$schema` chose its dialect.
-    try testing.expectEqual(Dialect.draft7, r.targetOf(r.resources.get(Dialect.draft7.uri()).?).scope.dialect);
-    try testing.expectEqual(Dialect.draft2019_09, r.targetOf(r.resources.get("https://json-schema.org/draft/2019-09/meta/core").?).scope.dialect);
+    try expect.equal(Dialect.draft7, r.targetOf(r.resources.get(Dialect.draft7.uri()).?).scope.dialect);
+    try expect.equal(Dialect.draft2019_09, r.targetOf(r.resources.get("https://json-schema.org/draft/2019-09/meta/core").?).scope.dialect);
     // The references, collected before any is followed.
     var references: std.ArrayList(struct { scope: Scope, text: []const u8 }) = .empty;
     var it = r.scopes.iterator();
@@ -453,7 +454,7 @@ test "every reference in the embedded meta-schemas resolves" {
         try testing.expect(target.value.* == .object or target.value.* == .boolean);
     }
     // Nothing outside the embedded documents was asked for.
-    try testing.expectEqual(resources, r.resources.count());
+    try expect.equal(resources, r.resources.count());
     // 2019-09's meta-schemas mark their roots for `$recursiveRef`.
     try testing.expect(r.targetOf(r.resources.get("https://json-schema.org/draft/2019-09/schema").?).scope.recursive_anchor);
     // 2020-12's `#meta` is a dynamic anchor.
@@ -480,9 +481,9 @@ test "`$id` sets the base its subschemas' references resolve against" {
     );
     // 2019-09 and 2020-12 refuse a fragment in `$id`.
     const fragment = try document(a, "{\"$defs\": {\"A\": {\"$id\": \"#foo\"}}}");
-    try testing.expectError(error.Invalid, r.add(null, fragment, .draft2020_12));
+    try expect.failure(error.Invalid, r.add(null, fragment, .draft2020_12));
     var r19: Registry = .init(a, testing.io, null, .{});
-    try testing.expectError(error.Invalid, r19.add(null, fragment, .draft2019_09));
+    try expect.failure(error.Invalid, r19.add(null, fragment, .draft2019_09));
     var r7: Registry = .init(a, testing.io, null, .{});
     const t = try r7.add(null, root, .draft2019_09);
     try testing.expectEqualStrings("http://example.com/root.json", t.scope.base);
@@ -504,15 +505,15 @@ test "`$id` sets the base its subschemas' references resolve against" {
     try testing.expectEqualStrings("string", member((try r7.lookup(t.scope.base, "#/$defs/percent%25field", .draft2019_09)).value.object, "type").?.string);
     // An `$id` inside `enum` or an unknown keyword identifies nothing, but a
     // pointer still reaches it, in the scope of the schema around it.
-    try testing.expectError(error.UnresolvedReference, r7.lookup(t.scope.base, "http://example.com/not-a-schema.json", .draft2019_09));
-    try testing.expectError(error.UnresolvedReference, r7.lookup(t.scope.base, "http://example.com/also-not.json", .draft2019_09));
+    try expect.failure(error.UnresolvedReference, r7.lookup(t.scope.base, "http://example.com/not-a-schema.json", .draft2019_09));
+    try expect.failure(error.UnresolvedReference, r7.lookup(t.scope.base, "http://example.com/also-not.json", .draft2019_09));
     const unknown = try r7.lookup(t.scope.base, "#/$defs/E/x-unknown", .draft2019_09);
     try testing.expectEqualStrings("http://example.com/root.json", unknown.scope.base);
     // Names nothing.
-    try testing.expectError(error.UnresolvedReference, r7.lookup(t.scope.base, "#/$defs/Z", .draft2019_09));
-    try testing.expectError(error.UnresolvedReference, r7.lookup(t.scope.base, "#nowhere", .draft2019_09));
-    try testing.expectError(error.Invalid, r7.lookup(t.scope.base, "#/$defs/bad~2", .draft2019_09));
-    try testing.expectError(error.Invalid, r7.lookup(t.scope.base, "has space", .draft2019_09));
+    try expect.failure(error.UnresolvedReference, r7.lookup(t.scope.base, "#/$defs/Z", .draft2019_09));
+    try expect.failure(error.UnresolvedReference, r7.lookup(t.scope.base, "#nowhere", .draft2019_09));
+    try expect.failure(error.Invalid, r7.lookup(t.scope.base, "#/$defs/bad~2", .draft2019_09));
+    try expect.failure(error.Invalid, r7.lookup(t.scope.base, "has space", .draft2019_09));
 }
 
 test "draft-07: a fragment `$id` is an anchor, and `$ref` hides a sibling `$id`" {
@@ -529,15 +530,15 @@ test "draft-07: a fragment `$id` is an anchor, and `$ref` hides a sibling `$id`"
         \\   "C": {"items": [{"$id": "item.json"}], "additionalItems": {"$id": "more.json"}}}}
     );
     const t = try r.add(null, root, .draft2020_12);
-    try testing.expectEqual(Dialect.draft7, t.scope.dialect);
+    try expect.equal(Dialect.draft7, t.scope.dialect);
     try testing.expectEqualStrings("integer", member((try r.lookup(t.scope.base, "#foo", .draft7)).value.object, "type").?.string);
-    try testing.expectError(error.UnresolvedReference, r.lookup(t.scope.base, "hidden.json", .draft7));
+    try expect.failure(error.UnresolvedReference, r.lookup(t.scope.base, "hidden.json", .draft7));
     _ = try r.lookup(t.scope.base, "item.json", .draft7);
     _ = try r.lookup(t.scope.base, "more.json", .draft7);
     // The `$anchor` keyword is not draft-07's.
     var r2: Registry = .init(a, testing.io, null, .{});
     _ = try r2.add("http://example.com/x.json", try document(a, "{\"$anchor\": \"x\"}"), .draft7);
-    try testing.expectError(error.UnresolvedReference, r2.lookup("http://example.com/x.json", "#x", .draft7));
+    try expect.failure(error.UnresolvedReference, r2.lookup("http://example.com/x.json", "#x", .draft7));
 }
 
 test "anchors: each draft's spelling, dynamic anchors, and no two schemas with one name" {
@@ -562,7 +563,7 @@ test "anchors: each draft's spelling, dynamic anchors, and no two schemas with o
     for (bad, 0..) |case, i| {
         var each: Registry = .init(a, testing.io, null, .{});
         const uri_text = try a.print("http://example.com/bad{d}.json", .{i});
-        try testing.expectError(error.Invalid, each.add(uri_text, try document(a, case[1]), case[0]));
+        try expect.failure(error.Invalid, each.add(uri_text, try document(a, case[1]), case[0]));
     }
     var r19: Registry = .init(a, testing.io, null, .{});
     _ = try r19.add("http://example.com/n.json", try document(a, "{\"$anchor\": \"a:b\"}"), .draft2019_09);
@@ -583,23 +584,23 @@ test "remote documents come through the loader, once, within the limits" {
     const name = try r.lookup(t.scope.base, "name.json#/$defs/orNull", .draft2020_12);
     try testing.expectEqualStrings("http://localhost:1234/name.json", name.scope.base);
     _ = try r.lookup(t.scope.base, "name.json", .draft2020_12);
-    try testing.expectEqual(1, table.loads);
+    try expect.equal(1, table.loads);
     // A document is found by where it was read and by its own `$id`.
     const inner = try r.lookup(t.scope.base, "folder/inner.json", .draft2020_12);
     try testing.expectEqualStrings("http://localhost:1234/elsewhere.json", inner.scope.base);
     try testing.expect((try r.lookup(t.scope.base, "elsewhere.json", .draft2020_12)).value == inner.value);
-    try testing.expectError(error.NotFound, r.lookup(t.scope.base, "missing.json", .draft2020_12));
+    try expect.failure(error.NotFound, r.lookup(t.scope.base, "missing.json", .draft2020_12));
     try testing.expectEqualStrings("http://localhost:1234/missing.json", r.failed);
-    try testing.expectError(error.Invalid, r.lookup(t.scope.base, "broken.json", .draft2020_12));
+    try expect.failure(error.Invalid, r.lookup(t.scope.base, "broken.json", .draft2020_12));
     // With no loader a remote reference is unresolved; the meta-schemas need none.
     var bare: Registry = .init(a, testing.io, null, .{});
-    try testing.expectError(error.UnresolvedReference, bare.lookup(default_base, "http://localhost:1234/name.json", .draft2020_12));
+    try expect.failure(error.UnresolvedReference, bare.lookup(default_base, "http://localhost:1234/name.json", .draft2020_12));
     _ = try bare.lookup(default_base, "https://json-schema.org/draft/2020-12/schema#meta", .draft2020_12);
     // Past the limits.
     var small: Registry = .init(a, testing.io, &table.loader, .{ .schema_bytes = .fromRaw(16) });
-    try testing.expectError(error.TooLarge, small.lookup(default_base, "http://localhost:1234/name.json", .draft2020_12));
+    try expect.failure(error.TooLarge, small.lookup(default_base, "http://localhost:1234/name.json", .draft2020_12));
     var few: Registry = .init(a, testing.io, &table.loader, .{ .subschemas = 3 });
-    try testing.expectError(error.TooLarge, few.lookup(default_base, "http://localhost:1234/name.json", .draft2020_12));
+    try expect.failure(error.TooLarge, few.lookup(default_base, "http://localhost:1234/name.json", .draft2020_12));
 }
 
 test "any document: each subschema's base, identifiers and anchors, as RFC 3986 and its draft define them" {
@@ -774,7 +775,7 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
             const root = try document(a, g.out.items);
             var r: Registry = .init(a, testing.io, null, .{});
             const added = r.add(retrieval, root, d);
-            if (g.duplicate) return testing.expectError(error.Invalid, added);
+            if (g.duplicate) return expect.failure(error.Invalid, added);
             _ = try added;
             // Each schema position: its base by RFC 3986 through every `$id`
             // above it, and found by its URI and its anchor as by its pointer.
@@ -791,15 +792,15 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
             // An `$id` where no schema is identifies nothing; a pointer still
             // reaches it, in the base of the schema around it.
             for (g.opaque_ids.items) |o| {
-                try testing.expectError(error.UnresolvedReference, r.lookup(retrieval, o.id, d));
+                try expect.failure(error.UnresolvedReference, r.lookup(retrieval, o.id, d));
                 const at = try r.lookup(retrieval, try a.print("#{s}", .{o.pointer}), d);
                 try testing.expectEqualStrings(try a.print(host ++ "{s}", .{o.base}), at.scope.base);
             }
             // Every schema counted against `Limits.subschemas`, and refused
             // past it.
-            try testing.expectEqual(g.schemas.items.len, r.subschemas);
+            try expect.equal(g.schemas.items.len, r.subschemas);
             var few: Registry = .init(a, testing.io, null, .{ .subschemas = g.schemas.items.len - 1 });
-            try testing.expectError(error.TooLarge, few.add(retrieval, root, d));
+            try expect.failure(error.TooLarge, few.add(retrieval, root, d));
         }
     }.one, .{ .cases = 3000, .seed = 0x5c4e });
 }

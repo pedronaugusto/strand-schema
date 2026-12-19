@@ -9,6 +9,7 @@ const Schema = @import("Schema.zig");
 
 const json = strand.json;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const Search = struct {
     query: []const u8,
@@ -56,7 +57,7 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
                 else => return err,
             };
             if (valid != reads) c.note("{s}: strand reads it {}, the schema says {}", .{ mutated, reads, valid });
-            try testing.expectEqual(reads, valid);
+            try expect.equal(reads, valid);
         }
     }.body;
 }

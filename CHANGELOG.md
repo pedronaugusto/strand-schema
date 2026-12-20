@@ -6,8 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
 ### Changed
 
+- Pins strand 0.16.1 and xenoglyph 0.6.3 and uplink 0.11.3 and spectra 0.1.1 and almanac 0.1.1 and aegis 0.5.1.
 - Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package is in a release's `site.json`.
 - `build` adds `strand_schema` with its options written in the call (root `src/strand_schema.zig`), where a function built them, so preflight's release check reads what a release exports from `build.zig`'s text. The module is the same.
 

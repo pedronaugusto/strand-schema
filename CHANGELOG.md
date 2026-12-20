@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package is in a release's `site.json`.
+- `build` adds `strand_schema` with its options written in the call (root `src/strand_schema.zig`), where a function built them, so preflight's release check reads what a release exports from `build.zig`'s text. The module is the same.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

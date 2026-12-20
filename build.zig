@@ -8,25 +8,37 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    _ = b.addModule("strand_schema", moduleOptions(b, target, optimize));
+    // The options are written out here, not built by a function: preflight reads what a release
+    // exports from this call's text (its release surface check).
+    _ = b.addModule("strand_schema", .{
+        .root_source_file = b.path("src/strand_schema.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = moduleImports(b, target, optimize),
+    });
 }
 
 /// The module's root and imports, as `build` adds it and the tests build it.
 fn moduleOptions(p: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) std.Build.Module.CreateOptions {
-    const args = .{ .target = target, .optimize = optimize };
     return .{
         .root_source_file = p.path("src/strand_schema.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = p.allocator.dupe(std.Build.Module.Import, &.{
-            .{ .name = "strand", .module = p.dependency("strand", args).module("strand") },
-            .{ .name = "aegis", .module = p.dependency("aegis", args).module("aegis") },
-            .{ .name = "xenoglyph", .module = p.dependency("xenoglyph", args).module("xenoglyph") },
-            .{ .name = "uplink.wire", .module = p.dependency("uplink", args).module("uplink.wire") },
-            .{ .name = "spectra", .module = p.dependency("spectra", args).module("spectra") },
-            .{ .name = "almanac", .module = p.dependency("almanac", args).module("almanac") },
-        }) catch @panic("OOM"),
+        .imports = moduleImports(p, target, optimize),
     };
+}
+
+/// The module's imports, each dependency with the module's target and mode.
+fn moduleImports(p: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) []const std.Build.Module.Import {
+    const args = .{ .target = target, .optimize = optimize };
+    return p.allocator.dupe(std.Build.Module.Import, &.{
+        .{ .name = "strand", .module = p.dependency("strand", args).module("strand") },
+        .{ .name = "aegis", .module = p.dependency("aegis", args).module("aegis") },
+        .{ .name = "xenoglyph", .module = p.dependency("xenoglyph", args).module("xenoglyph") },
+        .{ .name = "uplink.wire", .module = p.dependency("uplink", args).module("uplink.wire") },
+        .{ .name = "spectra", .module = p.dependency("spectra", args).module("spectra") },
+        .{ .name = "almanac", .module = p.dependency("almanac", args).module("almanac") },
+    }) catch @panic("OOM");
 }
 
 /// strand_schema's development: its tests, its example and its

@@ -23,6 +23,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pins strand 0.16.0, where what a JSON parse accepts is fixed when it compiles
   (`strand.json.Accept`, before `ParseOptions`). `Schema.compile` and `validate` read a
   JSON document or instance with the default acceptance, strictly, as they read it before;
-  a format with no `Accept` is read with its options alone. Pins spectra 0.1.0, and uplink
-  aab3699 until its release; development on preflight 0.20.1 and shakedown 0.8.0.
+  a format with no `Accept` is read with its options alone. Pins spectra 0.1.0 and uplink
+  0.11.0; development on preflight 0.20.1 and shakedown 0.8.0.
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.

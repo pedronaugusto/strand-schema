@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-22
+
+### Changed
+
+- Pins strand 0.16.2 and uplink 0.12.3.
+
 ## [0.1.2] - 2026-12-22
 
 ### Changed

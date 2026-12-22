@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-22
+
 ### Changed
 
 - Pins uplink 0.12.1. The URI and IRI formats and the resolution of `$id` and `$ref` are the same.

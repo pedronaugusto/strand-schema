@@ -1,6 +1,6 @@
 .{
     .name = .strand_schema,
-    .version = "0.1.1",
+    .version = "0.1.2",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xabbce5e723a695fd,
     .paths = .{

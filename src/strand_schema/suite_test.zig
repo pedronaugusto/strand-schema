@@ -276,19 +276,19 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
             }
             var loader: CaseLoader = .{ .arena = a };
             if (member(fields, "externalSchemas")) |external| loader.schemas = external.object;
-            var diagnostic: Schema.Diagnostic = .{};
+            var diagnostics: Schema.Diagnostics = .{};
             const schema_text = try text(a, member(fields, "schema").?);
             const formats: @FieldType(Schema.Options, "formats") = if (mode == .assert) .assert else .annotate;
             var downgrading = false;
-            var schema = Schema.compile(gpa, std.testing.io, strand.json, .init(schema_text), .{ .dialect = d, .loader = &loader.loader, .diagnostics = &diagnostic, .formats = formats }) catch |err| retry: {
+            var schema = Schema.compile(gpa, std.testing.io, strand.json, schema_text, .{ .dialect = d, .loader = &loader.loader, .diagnostics = &diagnostics, .formats = formats }) catch |err| retry: {
                 if (err == error.UnsupportedPattern and listed(unrunnable, file.name, description)) {
                     // Refused, as named; under `.downgrade` it compiles and
                     // says so.
                     tally.refused += 1;
                     downgrading = true;
-                    break :retry try Schema.compile(gpa, std.testing.io, strand.json, .init(schema_text), .{ .dialect = d, .loader = &loader.loader, .formats = formats, .unsupported_pattern = .downgrade });
+                    break :retry try Schema.compile(gpa, std.testing.io, strand.json, schema_text, .{ .dialect = d, .loader = &loader.loader, .formats = formats, .unsupported_pattern = .downgrade });
                 }
-                std.debug.print("{s} {s} \"{s}\": compile {s} at {s}\n", .{ @tagName(d), file.name, description, @errorName(err), diagnostic.location() });
+                std.debug.print("{s} {s} \"{s}\": compile {s} at {s}\n", .{ @tagName(d), file.name, description, @errorName(err), diagnostics.location() });
                 tally.failed += 1;
                 continue;
             };
@@ -299,7 +299,7 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                     var scratch: std.heap.ArenaAllocator = .init(gpa);
                     defer scratch.deinit();
                     var report: Schema.Report = .{};
-                    _ = try schema.validate(std.testing.io, scratch.allocator(), strand.json, .init(instance), .{ .flag = &report });
+                    _ = try schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{ .flag = &report });
                     if (report.downgraded.len == 0) {
                         std.debug.print("{s} {s} \"{s}\": a downgraded pattern's validation did not say so\n", .{ @tagName(d), file.name, description });
                         tally.failed += 1;
@@ -316,7 +316,7 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                 const expected = member(t.object, "valid").?.boolean;
                 var scratch: std.heap.ArenaAllocator = .init(gpa);
                 defer scratch.deinit();
-                const valid = schema.validate(std.testing.io, scratch.allocator(), strand.json, .init(instance), .{ .flag = null }) catch |err| {
+                const valid = schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{ .flag = null }) catch |err| {
                     std.debug.print("{s} {s} \"{s}\" / \"{s}\": {s}\n", .{ @tagName(d), file.name, description, member(t.object, "description").?.string, @errorName(err) });
                     tally.failed += 1;
                     continue;
@@ -326,7 +326,7 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                     const data = member(t.object, "data").?;
                     const spelled: ?[]const u8 = if (Format == strand.yaml) try yamlText(scratch.allocator(), data) else try tomlText(scratch.allocator(), data);
                     if (spelled) |other| {
-                        const again = schema.validate(std.testing.io, scratch.allocator(), Format, .init(other), .{ .flag = null }) catch |err| blk: {
+                        const again = schema.validate(std.testing.io, scratch.allocator(), Format, other, .{ .flag = null }) catch |err| blk: {
                             std.debug.print("{s} {s} \"{s}\" / \"{s}\" as {s}: {s}\n{s}\n", .{ @tagName(d), file.name, description, member(t.object, "description").?.string, name, @errorName(err), other });
                             tally.failed += 1;
                             break :blk expected;

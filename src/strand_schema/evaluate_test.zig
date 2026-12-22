@@ -344,7 +344,7 @@ test "any schema and instance: streaming gives the verdict the specification's t
             try text.appendSlice(a, "}, \"allOf\": [");
             try randomSchema(a, s, &text, 0, defs);
             try text.appendSlice(a, "]}");
-            var compiled = try Schema.compile(testing.allocator, testing.io, strand.json, .init(text.items), .{});
+            var compiled = try Schema.compile(testing.allocator, testing.io, strand.json, text.items, .{});
             defer compiled.deinit();
             const root = try strand.json.parseLeaky(Value, a, text.items, .{}, .{});
             for (0..8) |_| {
@@ -352,7 +352,7 @@ test "any schema and instance: streaming gives the verdict the specification's t
                 try randomInstance(a, s, &data, 0);
                 const value = try strand.json.parseLeaky(Value, a, data.items, .{}, .{});
                 const expected = valid(root, value, root);
-                const got = try compiled.validate(testing.io, a, strand.json, .init(data.items), .{ .flag = null });
+                const got = try compiled.validate(testing.io, a, strand.json, data.items, .{ .flag = null });
                 expect.equal(expected, got) catch |err| {
                     std.debug.print("schema {s}\ninstance {s}\n", .{ text.items, data.items });
                     return err;
@@ -361,7 +361,7 @@ test "any schema and instance: streaming gives the verdict the specification's t
                 // why, each record's instance location a value in the
                 // instance and its keyword location one in the schema.
                 var errors: Schema.Errors = .{};
-                try expect.equal(got, try compiled.validate(testing.io, a, strand.json, .init(data.items), .{ .basic = &errors }));
+                try expect.equal(got, try compiled.validate(testing.io, a, strand.json, data.items, .{ .basic = &errors }));
                 try expect.equal(got, errors.records.len == 0);
                 for (errors.records) |r| {
                     try testing.expect(resolves(value, r.instance_location));

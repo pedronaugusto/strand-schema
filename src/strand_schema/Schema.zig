@@ -42,7 +42,7 @@ pub const Errors = struct {
 pub fn downgrades(s: *const Schema) []const Downgrade {
     return s.program.downgrades;
 }
-pub const Diagnostic = compiler.Diagnostic;
+pub const Diagnostics = compiler.Diagnostics;
 pub const CompileError = compiler.Error;
 
 arena: *std.heap.ArenaAllocator,
@@ -52,9 +52,8 @@ limits: Limits,
 /// The schema `document` holds, written in any format strand reads
 /// (`strand.json`, `strand.yaml`, `strand.toml`, ...), compiled. `io` is
 /// the loader's, for a remote document.
-pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: aegis.input.Untrusted([]const u8), options: Options) CompileError!Schema {
-    const bytes = document.readForParse();
-    if (aegis.units.Bytes(usize).fromRaw(bytes.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
+pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
+    if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
     const arena = try gpa.create(std.heap.ArenaAllocator);
     arena.* = .init(gpa);
     errdefer {
@@ -65,7 +64,7 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     const root = try a.create(strand.json.Value);
     // strand's JSON takes what it accepts at compile time, before its
     // options (strictly, `.{}`); its other formats take their options alone.
-    const parsed = if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, a, bytes, .{}, .{}) else Format.parseLeaky(strand.json.Value, a, bytes, .{});
+    const parsed = if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, a, document, .{}, .{}) else Format.parseLeaky(strand.json.Value, a, document, .{});
     root.* = parsed catch |err|
         return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
@@ -77,8 +76,7 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
 /// `false`; an error is a malformed instance, a limit, or memory.
-pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: aegis.input.Untrusted([]const u8), output: Output) !bool {
-    const bytes = instance.readForParse();
+pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, output: Output) !bool {
     var e: evaluate.Evaluator = .{ .program = &s.program, .scratch = scratch, .limits = s.limits, .hash_key = undefined, .collect = output == .basic, .io = io };
     io.random(&e.hash_key);
     const at = e.open(&.{.{ .node = s.program.root, .scope = null }}) catch |err| {
@@ -95,14 +93,14 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
     options.limits.depth = s.limits.depth;
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
-        const whole = try if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, scratch, bytes, .{}, options) else Format.parseLeaky(strand.json.Value, scratch, bytes, options);
+        const whole = try if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, scratch, instance, .{}, options) else Format.parseLeaky(strand.json.Value, scratch, instance, options);
         at.encoding = canonical.encodeAlloc(scratch, whole, s.limits.exponent) catch |err| return switch (err) {
             error.Invalid => error.TooLarge,
             else => |x| x,
         };
     }
     const read: evaluate.Read = .{ .e = &e, .at = at };
-    try if (comptime @hasDecl(Format, "Accept")) Format.parseLeakySeeded(read, scratch, bytes, .{}, options) else Format.parseLeakySeeded(read, scratch, bytes, options);
+    try if (comptime @hasDecl(Format, "Accept")) Format.parseLeakySeeded(read, scratch, instance, .{}, options) else Format.parseLeakySeeded(read, scratch, instance, options);
     const valid = at.outcome(0);
     const passed = try scratch.alloc(Downgrade, e.passed.count());
     for (e.passed.keys(), passed) |d, *out| out.* = s.program.downgrades[d];
@@ -142,30 +140,30 @@ const testing = std.testing;
 const expect = @import("shakedown").expect;
 
 test "a schema compiles from any format strand reads, and owns what it compiled" {
-    var json = try compile(testing.allocator, testing.io, strand.json, .init("{\"type\": \"object\", \"properties\": {\"a\": {\"minimum\": 1}}}"), .{});
+    var json = try compile(testing.allocator, testing.io, strand.json, "{\"type\": \"object\", \"properties\": {\"a\": {\"minimum\": 1}}}", .{});
     defer json.deinit();
-    var yaml = try compile(testing.allocator, testing.io, strand.yaml, .init(
+    var yaml = try compile(testing.allocator, testing.io, strand.yaml,
         \\type: object
         \\properties:
         \\  a:
         \\    minimum: 1
-    ), .{});
+    , .{});
     defer yaml.deinit();
     try expect.equal(json.program.nodes.len, yaml.program.nodes.len);
     try expect.equal(json.program.instructions.len, yaml.program.instructions.len);
-    try expect.failure(error.Invalid, compile(testing.allocator, testing.io, strand.json, .init("{\"type\": "), .{}));
-    try expect.failure(error.TooLarge, compile(testing.allocator, testing.io, strand.json, .init("{\"type\": \"object\"}"), .{ .limits = .{ .schema_bytes = .fromRaw(8) } }));
-    var d: Diagnostic = .{};
-    try expect.failure(error.ReferenceCycle, compile(testing.allocator, testing.io, strand.json, .init("{\"$ref\": \"#\"}"), .{ .diagnostics = &d }));
+    try expect.failure(error.Invalid, compile(testing.allocator, testing.io, strand.json, "{\"type\": ", .{}));
+    try expect.failure(error.TooLarge, compile(testing.allocator, testing.io, strand.json, "{\"type\": \"object\"}", .{ .limits = .{ .schema_bytes = .fromRaw(8) } }));
+    var d: Diagnostics = .{};
+    try expect.failure(error.ReferenceCycle, compile(testing.allocator, testing.io, strand.json, "{\"$ref\": \"#\"}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("urn:strand:schema#", d.location());
 }
 
 test "an instance streams through the schema: valid, invalid, and every branch at once" {
-    var s = try compile(testing.allocator, testing.io, strand.json, .init(
+    var s = try compile(testing.allocator, testing.io, strand.json,
         \\{"type": "object", "required": ["a"], "properties": {"a": {"type": "integer", "minimum": 1},
         \\ "b": {"anyOf": [{"type": "string", "maxLength": 3}, {"type": "null"}]}},
         \\ "additionalProperties": false, "enum": [{"a": 1}, {"a": 2, "b": null}, {"a": 2, "b": "xyz"}, {"a": 5, "c": 1}]}
-    ), .{});
+    , .{});
     defer s.deinit();
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
@@ -182,7 +180,7 @@ test "an instance streams through the schema: valid, invalid, and every branch a
         .{ "{\"a\": 3}", false },
     };
     for (cases) |case| {
-        const valid = try s.validate(testing.io, state.allocator(), strand.json, .init(case[0]), .{ .flag = null });
+        const valid = try s.validate(testing.io, state.allocator(), strand.json, case[0], .{ .flag = null });
         expect.equal(case[1], valid) catch |err| {
             std.debug.print("instance {s}\n", .{case[0]});
             return err;
@@ -191,16 +189,16 @@ test "an instance streams through the schema: valid, invalid, and every branch a
 }
 
 test "a basic output says where an instance failed: the instance location, the keyword's, and its absolute location" {
-    var s = try compile(testing.allocator, testing.io, strand.json, .init(
+    var s = try compile(testing.allocator, testing.io, strand.json,
         \\{"$id": "http://example.com/s.json", "type": "object",
         \\ "properties": {"a": {"$ref": "#/$defs/positive"}, "b": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
         \\ "required": ["c"], "$defs": {"positive": {"minimum": 1}}}
-    ), .{});
+    , .{});
     defer s.deinit();
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     var errors: Errors = .{};
-    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, .init("{\"a\": 0, \"b\": 5}"), .{ .basic = &errors }));
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": 0, \"b\": 5}", .{ .basic = &errors }));
     const expected = [_][3][]const u8{
         .{ "", "/required", "http://example.com/s.json#/required" },
         .{ "/a", "/properties/a/$ref/minimum", "http://example.com/s.json#/$defs/positive/minimum" },
@@ -218,26 +216,26 @@ test "a basic output says where an instance failed: the instance location, the k
     };
     try expect.equal(expected.len, errors.records.len);
     // A valid instance has none.
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, .init("{\"a\": 2, \"c\": 1}"), .{ .basic = &errors }));
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": 2, \"c\": 1}", .{ .basic = &errors }));
     try expect.equal(0, errors.records.len);
 }
 
 test "per-container state is charged to Limits.state, and past it the validation stops" {
-    var s = try compile(testing.allocator, testing.io, strand.json, .init("{\"uniqueItems\": true}"), .{ .limits = .{ .state = .fromRaw(64) } });
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"uniqueItems\": true}", .{ .limits = .{ .state = .fromRaw(64) } });
     defer s.deinit();
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, .init("[1, 2]"), .{ .flag = null }));
-    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, .init("[1, 1.0]"), .{ .flag = null }));
-    try expect.failure(error.TooLarge, s.validate(testing.io, state.allocator(), strand.json, .init("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"), .{ .flag = null }));
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "[1, 2]", .{ .flag = null }));
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "[1, 1.0]", .{ .flag = null }));
+    try expect.failure(error.TooLarge, s.validate(testing.io, state.allocator(), strand.json, "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]", .{ .flag = null }));
 }
 
 test "a pattern spectra cannot run in linear time: refused, or downgraded and reported by every validation through it" {
-    var d: Diagnostic = .{};
+    var d: Diagnostics = .{};
     const text = "{\"properties\": {\"a\": {\"pattern\": \"(a)\\\\1\"}}}";
-    try expect.failure(error.UnsupportedPattern, compile(testing.allocator, testing.io, strand.json, .init(text), .{ .diagnostics = &d }));
+    try expect.failure(error.UnsupportedPattern, compile(testing.allocator, testing.io, strand.json, text, .{ .diagnostics = &d }));
     try testing.expectEqualStrings("urn:strand:schema#/properties/a/pattern", d.location());
-    var s = try compile(testing.allocator, testing.io, strand.json, .init(text), .{ .unsupported_pattern = .downgrade });
+    var s = try compile(testing.allocator, testing.io, strand.json, text, .{ .unsupported_pattern = .downgrade });
     defer s.deinit();
     try expect.equal(1, s.downgrades().len);
     try testing.expectEqualStrings("urn:strand:schema#/properties/a/pattern", s.downgrades()[0].location);
@@ -245,16 +243,16 @@ test "a pattern spectra cannot run in linear time: refused, or downgraded and re
     defer state.deinit();
     var report: Report = .{};
     // Through the downgraded keyword: valid, and saying what it did not check.
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, .init("{\"a\": \"xyz\"}"), .{ .flag = &report }));
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": \"xyz\"}", .{ .flag = &report }));
     try expect.equal(1, report.downgraded.len);
     // Not through it: nothing to say.
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, .init("{\"b\": 1}"), .{ .flag = &report }));
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"b\": 1}", .{ .flag = &report }));
     try expect.equal(0, report.downgraded.len);
 }
 
 test "a validation checks for cancellation once per MiB, and a cancel stops it midway" {
     const shakedown = @import("shakedown");
-    var s = try compile(testing.allocator, testing.io, strand.json, .init("{\"items\": {\"type\": \"string\"}}"), .{});
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"items\": {\"type\": \"string\"}}", .{});
     defer s.deinit();
     // 6 MiB of strings, as the validation counts what it reads.
     var text: std.ArrayList(u8) = .empty;
@@ -273,12 +271,12 @@ test "a validation checks for cancellation once per MiB, and a cancel stops it m
         .{ .at = .{ .nth = .{ .call = .checkCancel, .n = 3 } }, .fault = .cancel },
     } });
     defer fio.deinit();
-    try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.json, .init(text.items), .{ .flag = null }));
+    try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.json, text.items, .{ .flag = null }));
     try expect.equal(3, fio.count(.checkCancel));
     // Uncanceled, the whole instance is read and checked six times.
     fio.reset();
     try fio.setPlan(&.{});
-    try testing.expect(try s.validate(fio.io(), state.allocator(), strand.json, .init(text.items), .{ .flag = null }));
+    try testing.expect(try s.validate(fio.io(), state.allocator(), strand.json, text.items, .{ .flag = null }));
     try expect.equal(6, fio.count(.checkCancel));
 }
 
@@ -299,10 +297,10 @@ test "numbers by their value, past a double's precision, and patterns as ECMAScr
         .{ .schema = "{\"pattern\": \"^[A-Za-z0-9_-]*$\"}", .instance = "\"a\"", .valid = true },
     };
     for (cases) |c| {
-        var s = try compile(testing.allocator, testing.io, strand.json, .init(c.schema), .{});
+        var s = try compile(testing.allocator, testing.io, strand.json, c.schema, .{});
         defer s.deinit();
-        try expect.equal(c.valid, try s.validate(testing.io, a, strand.json, .init(c.instance), .{ .flag = null }));
+        try expect.equal(c.valid, try s.validate(testing.io, a, strand.json, c.instance, .{ .flag = null }));
     }
     // `(?i)` is Rust's syntax, not ECMA-262's: the schema is not valid.
-    try expect.failure(error.Invalid, compile(testing.allocator, testing.io, strand.json, .init("{\"pattern\": \"(?i)a\"}"), .{}));
+    try expect.failure(error.Invalid, compile(testing.allocator, testing.io, strand.json, "{\"pattern\": \"(?i)a\"}", .{}));
 }

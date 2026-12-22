@@ -27,9 +27,9 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
             var state: std.heap.ArenaAllocator = .init(testing.allocator);
             defer state.deinit();
             const a = state.allocator();
-            var encode = try Schema.compile(testing.allocator, testing.io, json, .init(comptime json.schema.of(T, .{ .direction = .encode })), .{});
+            var encode = try Schema.compile(testing.allocator, testing.io, json, comptime json.schema.of(T, .{ .direction = .encode }), .{});
             defer encode.deinit();
-            var decode = try Schema.compile(testing.allocator, testing.io, json, .init(comptime json.schema.of(T, .{ .direction = .decode })), .{});
+            var decode = try Schema.compile(testing.allocator, testing.io, json, comptime json.schema.of(T, .{ .direction = .decode }), .{});
             defer decode.deinit();
             const value = try shakedown.gen.any(c.source, T, a);
             var out: std.Io.Writer.Allocating = .init(a);
@@ -40,7 +40,7 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
             };
             const written = out.written();
             for ([_]*const Schema{ &encode, &decode }) |s| {
-                const valid = try s.validate(testing.io, a, json, .init(written), .{ .flag = null });
+                const valid = try s.validate(testing.io, a, json, written, .{ .flag = null });
                 if (!valid) c.note("refused what strand wrote: {s}", .{written});
                 try testing.expect(valid);
             }
@@ -52,7 +52,7 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
             const reads = if (json.parseLeaky(T, a, mutated, .{}, .{})) |_| true else |_| false;
             // A number past `Limits.exponent` the validator refuses (`TooLarge`), never
             // approximated: refused, the document is not accepted.
-            const valid = decode.validate(testing.io, a, json, .init(mutated), .{ .flag = null }) catch |err| switch (err) {
+            const valid = decode.validate(testing.io, a, json, mutated, .{ .flag = null }) catch |err| switch (err) {
                 error.TooLarge => false,
                 else => return err,
             };

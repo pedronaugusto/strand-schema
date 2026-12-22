@@ -42,7 +42,7 @@ test "fuzz: compiling any bytes makes a schema or a named error" {
             var buffer: [512]u8 = undefined;
             const bytes = gen.mutated(s, &buffer, &schemas);
             const dialect = gen.enumValue(s, Dialect);
-            var compiled = Schema.compile(testing.allocator, testing.io, strand.json, .init(bytes), .{
+            var compiled = Schema.compile(testing.allocator, testing.io, strand.json, bytes, .{
                 .dialect = dialect,
                 .formats = if (gen.boolean(s)) .assert else .annotate,
                 .unsupported_pattern = if (gen.boolean(s)) .downgrade else .refuse,
@@ -59,7 +59,7 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
             const s = case.source;
             var schema_buffer: [512]u8 = undefined;
             const schema_bytes = if (gen.boolean(s)) schemas[gen.intRange(s, usize, 0, schemas.len - 1)] else gen.mutated(s, &schema_buffer, &schemas);
-            var compiled = Schema.compile(testing.allocator, testing.io, strand.json, .init(schema_bytes), .{
+            var compiled = Schema.compile(testing.allocator, testing.io, strand.json, schema_bytes, .{
                 .formats = if (gen.boolean(s)) .assert else .annotate,
                 .unsupported_pattern = .downgrade,
                 .limits = .{ .frames = gen.intRange(s, usize, 1, 256), .state = .fromRaw(gen.intRange(s, usize, 0, 4096)), .errors = gen.intRange(s, usize, 0, 8), .depth = gen.intRange(s, usize, 1, 16) },
@@ -69,10 +69,10 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
             const instance = gen.mutated(s, &buffer, &instances);
             var state: std.heap.ArenaAllocator = .init(testing.allocator);
             defer state.deinit();
-            const flag = compiled.validate(testing.io, state.allocator(), strand.json, .init(instance), .{ .flag = null }) catch return;
+            const flag = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .flag = null }) catch return;
             // `basic` gives the same verdict, or meets the same limit.
             var errors: Schema.Errors = .{};
-            const basic = compiled.validate(testing.io, state.allocator(), strand.json, .init(instance), .{ .basic = &errors }) catch |err| switch (err) {
+            const basic = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .basic = &errors }) catch |err| switch (err) {
                 error.TooLarge, error.TooManyFrames, error.TooDeep => return,
                 else => return err,
             };

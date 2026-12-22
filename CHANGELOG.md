@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `Schema.compile` and `Schema.validate` take the document and the instance as
+  `[]const u8`: pass the text, with no `.init(...)` around it.
+- **Breaking:** `Schema.Diagnostic` is `Schema.Diagnostics`.
+
 ## [0.1.3] - 2026-12-22
 
 ### Changed

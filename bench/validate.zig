@@ -42,7 +42,7 @@ fn document(gpa: std.mem.Allocator, items: usize) !Result {
 fn validateRow(c: *Context, s: *const schema.Schema, comptime Format: type, text: []const u8, units: u64) WorkError!void {
     for (0..units) |_| {
         _ = c.arena.reset(.retain_capacity);
-        if (!try s.validate(c.io, c.arena.allocator(), Format, .init(text), .{ .flag = null })) return error.Invalid;
+        if (!try s.validate(c.io, c.arena.allocator(), Format, text, .{ .flag = null })) return error.Invalid;
     }
 }
 fn resultJson(c: *Context, units: u64) WorkError!void {
@@ -77,9 +77,9 @@ pub fn main(init: std.process.Init) !void {
     var c: Context = .{
         .io = init.io,
         .arena = .init(gpa),
-        .result = try .compile(gpa, init.io, strand.json, .init(comptime strand.json.schema.of(Result, .{ .direction = .encode })), .{}),
-        .records = try .compile(gpa, init.io, strand.json, .init("{\"type\": \"array\", \"items\": " ++ item_schema ++ "}"), .{}),
-        .unique = try .compile(gpa, init.io, strand.json, .init("{\"type\": \"array\", \"uniqueItems\": true, \"items\": " ++ item_schema ++ "}"), .{}),
+        .result = try .compile(gpa, init.io, strand.json, comptime strand.json.schema.of(Result, .{ .direction = .encode }), .{}),
+        .records = try .compile(gpa, init.io, strand.json, "{\"type\": \"array\", \"items\": " ++ item_schema ++ "}", .{}),
+        .unique = try .compile(gpa, init.io, strand.json, "{\"type\": \"array\", \"uniqueItems\": true, \"items\": " ++ item_schema ++ "}", .{}),
         .json = json_out.written(),
         .yaml = yaml_out.written(),
         .array = array_out.written(),

@@ -37,7 +37,7 @@ pub const Options = struct {
     retrieval: ?[]const u8 = null,
     limits: Limits = .{},
     /// Where a schema failed to compile, and why.
-    diagnostics: ?*Diagnostic = null,
+    diagnostics: ?*Diagnostics = null,
     /// `format` an annotation, as 2019-09 and 2020-12 have it by default, or
     /// asserted, each format by its strict recognizer.
     formats: enum { annotate, assert } = .annotate,
@@ -71,16 +71,16 @@ pub const Error = error{
 /// Where compiling stopped: the absolute location of the keyword (its
 /// resource's URI and the JSON Pointer to it), cut to fit, and what was
 /// wrong there.
-pub const Diagnostic = struct {
+pub const Diagnostics = struct {
     what: []const u8 = "",
     buffer: [512]u8 = undefined,
     len: usize = 0,
 
-    pub fn location(d: *const Diagnostic) []const u8 {
+    pub fn location(d: *const Diagnostics) []const u8 {
         return d.buffer[0..d.len];
     }
 
-    fn set(d: *Diagnostic, what: []const u8, parts: []const []const u8) void {
+    fn set(d: *Diagnostics, what: []const u8, parts: []const []const u8) void {
         d.what = what;
         d.len = 0;
         for (parts) |part| {
@@ -599,7 +599,7 @@ const Compiler = struct {
     }
 
     /// Fills `d` with where `err` was met.
-    fn diagnose(c: *Compiler, d: *Diagnostic, err: Error) void {
+    fn diagnose(c: *Compiler, d: *Diagnostics, err: Error) void {
         const what: []const u8 = switch (err) {
             error.Invalid => "not a schema its draft allows",
             error.UnknownDialect => "a $schema naming no meta-schema strand has or can load",
@@ -811,7 +811,7 @@ test "references resolve to nodes, recursion through the instance compiles, and 
         "{\"$id\": \"http://e.com/x\", \"$defs\": {\"y\": {\"$id\": \"y\", \"anyOf\": [{\"$ref\": \"x\"}]}}, \"$ref\": \"y\"}",
     };
     for (cycles) |text| {
-        var d: Diagnostic = .{};
+        var d: Diagnostics = .{};
         try expect.failure(error.ReferenceCycle, compiled(a, text, .{ .diagnostics = &d }));
         try testing.expect(d.location().len > 0);
     }
@@ -884,7 +884,7 @@ test "a diagnostic names the keyword where compiling stopped" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const a = state.allocator();
-    var d: Diagnostic = .{};
+    var d: Diagnostics = .{};
     try expect.failure(error.Invalid, compiled(a, "{\"properties\": {\"a~b\": {\"type\": 5}}}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("urn:strand:schema#/properties/a~0b/type", d.location());
     try expect.failure(error.UnresolvedReference, compiled(a, "{\"$id\": \"http://e.com/s\", \"$ref\": \"other.json\"}", .{ .diagnostics = &d }));

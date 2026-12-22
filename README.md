@@ -5,7 +5,7 @@ JSON Schema validation for JSON, YAML, TOML and the other structured formats
 
 `strand_schema` validates JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack
 against a JSON Schema: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by
-`$schema`. A schema itself is written in any format strand reads. It reads through
+`$schema`. A schema is read from any of these formats too. It reads through
 strand's core, and through uplink's codecs for URIs, spectra for ECMAScript patterns and
 almanac for RFC 3339 dates and times. `Schema.compile` reads a schema once into a program; `Schema.validate`
 streams an instance through it with no tree in memory, every branch of `anyOf`, `oneOf`

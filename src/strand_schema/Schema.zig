@@ -50,7 +50,9 @@ limits: Limits,
 /// (`strand.json`, `strand.json.jsonc`, `strand.json.json5`, a
 /// `strand.json.Reading`, `strand.yaml`, `strand.toml`, ...), compiled. The
 /// schema owns what it compiled until `deinit`, and nothing of `document`'s.
-/// `io` is the loader's, for a remote document.
+/// `io` is the loader's, for a remote document. A keyword's number is in
+/// JSON's spelling: another its format allows (`0x10`, `.5`, `1_000`) is
+/// `error.Invalid`, as is any number in `cbor` or `msgpack`.
 pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
     if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
     const arena = try gpa.create(std.heap.ArenaAllocator);
@@ -78,6 +80,11 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// `strand.json.jsonc`, `strand.json.json5` or a `strand.json.Reading`, `zon`,
 /// `yaml`, `toml`, `xml`, `cbor` or `msgpack`. The flat text formats (`csv`,
 /// `ini`, `dotenv`, `urlencoded`) cannot, and do not compile here.
+///
+/// Numbers are read in JSON's spelling: another the format allows (`0x10`,
+/// `.5`, `1_000`) is `error.TooLarge`. `cbor` and `msgpack` hold a number in
+/// binary, and one within a value `const`, `enum` or `uniqueItems` compares
+/// is `error.UnexpectedType`.
 pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
     if (options.errors) |out| out.* = &.{};
     if (options.downgraded) |out| out.* = &.{};

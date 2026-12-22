@@ -9,8 +9,8 @@ dialects differ in the compiler's tables only; the evaluator is one); references
 3986 against `$id`, anchors and JSON Pointer fragments, the official meta-schemas
 built in, remote documents only through the caller's `Loader`; the verdict alone or
 with the failing keywords, the specification's `flag` and `basic` output; instances in
-JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack, and schemas in every
-format strand reads.
+JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack, and schemas in any
+of them.
 
 Out, by decision:
 
@@ -21,6 +21,10 @@ Out, by decision:
 - CDDL for CBOR, until a consumer asks.
 - Instances in CSV, INI, `.env` and URL-encoded forms: `const`, `enum` and `uniqueItems`
   read a value a second time, which strand's readers of those cannot do.
+- Numbers in a spelling JSON does not have (`0x10`, `.5`, `1_000`): the exact decimals
+  the evaluator compares are read from JSON's grammar, and any other is refused. So is a
+  number of CBOR or MessagePack in a schema, or within a value `const`, `enum` or
+  `uniqueItems` compares: strand's JSON value, which holds one whole, does not read it.
 - Fetching remote schemas: the caller's loader does it.
 
 `Limits` bound what a hostile schema or instance can buy: the schema's bytes and

@@ -433,14 +433,14 @@ const Compiler = struct {
     /// `pattern` compiled by spectra in ECMAScript's dialect; null where
     /// spectra cannot run it in linear time and the option downgrades it.
     fn regex(c: *Compiler, pattern: []const u8, k: Keyword, downgraded: *std.ArrayList(u32)) Error!?*const spectra.Regex {
-        var diagnostic: spectra.Regex.Diagnostic = .{};
+        var diagnostics: spectra.Regex.Diagnostics = .{};
         const re = try c.arena.create(spectra.Regex);
-        re.* = spectra.Regex.compile(c.arena, .init(pattern), .{ .syntax = .{ .dialect = .ecmascript }, .diagnostic = &diagnostic }) catch |err| switch (err) {
+        re.* = spectra.Regex.compile(c.arena, pattern, .{ .syntax = .{ .dialect = .ecmascript }, .diagnostics = &diagnostics }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => return error.Invalid,
             error.TooLarge => return error.TooLarge,
             error.Unsupported => {
-                c.refused = @tagName(diagnostic.reason);
+                c.refused = @tagName(diagnostics.reason);
                 if (c.options.unsupported_pattern == .refuse) return error.UnsupportedPattern;
                 try c.downgrade(k, c.refused, downgraded);
                 return null;
@@ -700,7 +700,7 @@ const expect = @import("shakedown").expect;
 
 fn compiled(arena: std.mem.Allocator, text: []const u8, options: Options) Error!Program {
     const root = try arena.create(Value);
-    root.* = strand.json.parseLeaky(Value, arena, text, .{}, .{}) catch return error.Invalid;
+    root.* = strand.json.parseLeaky(Value, arena, text, .{}) catch return error.Invalid;
     return compile(arena, testing.io, root, options);
 }
 

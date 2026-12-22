@@ -48,8 +48,8 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
             // takes exactly what strand reads.
             var buffer: [256]u8 = undefined;
             const mutated = shakedown.gen.mutated(c.source, &buffer, &.{written});
-            if (json.parseLeaky(json.Value, a, mutated, .{}, .{})) |_| {} else |_| return;
-            const reads = if (json.parseLeaky(T, a, mutated, .{}, .{})) |_| true else |_| false;
+            if (json.parseLeaky(json.Value, a, mutated, .{})) |_| {} else |_| return;
+            const reads = if (json.parseLeaky(T, a, mutated, .{})) |_| true else |_| false;
             // A number past `Limits.exponent` the validator refuses (`TooLarge`), never
             // approximated: refused, the document is not accepted.
             const valid = decode.validate(testing.io, a, json, mutated, .{}) catch |err| switch (err) {

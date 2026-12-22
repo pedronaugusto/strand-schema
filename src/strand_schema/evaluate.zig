@@ -221,7 +221,7 @@ pub const Evaluator = struct {
     fn matches(e: *Evaluator, re: *const spectra.Regex, s: []const u8) Error!bool {
         const entry = try e.caches.getOrPut(e.scratch, re);
         if (!entry.found_existing) entry.value_ptr.* = try re.cache(e.scratch);
-        return re.isMatch(entry.value_ptr, s) catch error.TooLarge;
+        return re.isMatch(entry.value_ptr, s, .{}) catch error.TooLarge;
     }
 
     /// Charges `bytes` of per-container state to `at`, given back when it

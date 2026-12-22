@@ -75,7 +75,7 @@ pub fn check(gpa: std.mem.Allocator, kind: Kind, s: []const u8) error{ OutOfMemo
         .relative_json_pointer => text.isRelativeJsonPointer(s),
         // ECMA-262's grammar with the `u` flag, as JSON Schema reads
         // patterns: a pattern spectra would refuse to run is still a regex.
-        .regex => spectra.ecmascript.validate(gpa, .init(s), "u", .{}, null),
+        .regex => spectra.ecmascript.validate(gpa, s, "u", .{}),
     };
 }
 

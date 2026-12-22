@@ -103,7 +103,7 @@ const testing = std.testing;
 const expect = @import("shakedown").expect;
 
 fn encoded(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
-    const value = try strand.json.parseLeaky(Value, arena, text, .{}, .{});
+    const value = try strand.json.parseLeaky(Value, arena, text, .{});
     return encodeAlloc(arena, value, 4096);
 }
 
@@ -143,7 +143,7 @@ test "a number past the exponent bound is refused" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const a = state.allocator();
-    const value = try strand.json.parseLeaky(Value, a, "1e5000", .{}, .{});
+    const value = try strand.json.parseLeaky(Value, a, "1e5000", .{});
     try expect.failure(error.TooLarge, encodeAlloc(a, value, 4096));
 }
 
@@ -270,7 +270,7 @@ test "any two values: the same encoding exactly when JSON Schema calls them equa
         fn encodedOf(a: std.mem.Allocator, s: *shakedown.Source, m: Model) ![]const u8 {
             var text: std.ArrayList(u8) = .empty;
             try spell(a, s, &text, m);
-            return encodeAlloc(a, try strand.json.parseLeaky(Value, a, text.items, .{}, .{}), 4096);
+            return encodeAlloc(a, try strand.json.parseLeaky(Value, a, text.items, .{}), 4096);
         }
 
         fn one(_: void, case: *shakedown.Case) anyerror!void {

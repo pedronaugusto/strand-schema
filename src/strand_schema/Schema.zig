@@ -39,14 +39,7 @@ pub const CompileError = compiler.Error;
 /// Everything validating an instance written in `Format` can fail with: the
 /// validation's own errors, and what reading the instance can.
 pub fn ValidateError(comptime Format: type) type {
-    return evaluate.Error || ParseError(Format, strand.core.Seeded(evaluate.Read)) || ParseError(Format, strand.json.Value);
-}
-
-/// What reading a `T` from `Format` fails with. strand's JSON names it for
-/// what a parse accepts (strictly, `.{}`); its other formats by the parse.
-fn ParseError(comptime Format: type, comptime T: type) type {
-    if (@hasDecl(Format, "Accept")) return Format.ParseError(T, .{});
-    return @typeInfo(@TypeOf(Format.parseLeaky(T, @as(std.mem.Allocator, undefined), "", .{}))).error_union.error_set;
+    return evaluate.Error || Format.ParseError(strand.core.Seeded(evaluate.Read)) || Format.ParseError(strand.json.Value);
 }
 
 arena: *std.heap.ArenaAllocator,
@@ -54,8 +47,10 @@ program: Program,
 limits: Limits,
 
 /// The schema `document` holds, written in any format strand reads
-/// (`strand.json`, `strand.yaml`, `strand.toml`, ...), compiled. `io` is
-/// the loader's, for a remote document.
+/// (`strand.json`, `strand.json.jsonc`, `strand.json.json5`, a
+/// `strand.json.Reading`, `strand.yaml`, `strand.toml`, ...), compiled. The
+/// schema owns what it compiled until `deinit`, and nothing of `document`'s.
+/// `io` is the loader's, for a remote document.
 pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
     if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
     const arena = try gpa.create(std.heap.ArenaAllocator);
@@ -66,10 +61,7 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     }
     const a = arena.allocator();
     const root = try a.create(strand.json.Value);
-    // strand's JSON takes what it accepts at compile time, before its
-    // options (strictly, `.{}`); its other formats take their options alone.
-    const parsed = if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, a, document, .{}, .{}) else Format.parseLeaky(strand.json.Value, a, document, .{});
-    root.* = parsed catch |err|
+    root.* = Format.parseLeaky(strand.json.Value, a, document, .{}) catch |err|
         return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
 }
@@ -80,6 +72,12 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
 /// `false`; an error is a malformed instance, a limit, or memory.
+///
+/// `Format` is a strand format whose values can be read a second time, which
+/// `const`, `enum` and `uniqueItems` ask for: `strand.json`,
+/// `strand.json.jsonc`, `strand.json.json5` or a `strand.json.Reading`, `zon`,
+/// `yaml`, `toml`, `xml`, `cbor` or `msgpack`. The flat text formats (`csv`,
+/// `ini`, `dotenv`, `urlencoded`) cannot, and do not compile here.
 pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
     if (options.errors) |out| out.* = &.{};
     if (options.downgraded) |out| out.* = &.{};
@@ -99,14 +97,14 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
     parsing.limits.depth = s.limits.depth;
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
-        const whole = try if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, scratch, instance, .{}, parsing) else Format.parseLeaky(strand.json.Value, scratch, instance, parsing);
+        const whole = try Format.parseLeaky(strand.json.Value, scratch, instance, parsing);
         at.encoding = canonical.encodeAlloc(scratch, whole, s.limits.exponent) catch |err| return switch (err) {
             error.Invalid => error.TooLarge,
             else => |x| x,
         };
     }
     const read: evaluate.Read = .{ .e = &e, .at = at };
-    try if (comptime @hasDecl(Format, "Accept")) Format.parseLeakySeeded(read, scratch, instance, .{}, parsing) else Format.parseLeakySeeded(read, scratch, instance, parsing);
+    try Format.parseLeakySeeded(read, scratch, instance, parsing);
     const valid = at.outcome(0);
     // Both lists are made before either is given, so running out of memory
     // for the second leaves the first empty too.
@@ -197,6 +195,55 @@ test "an instance streams through the schema: valid, invalid, and every branch a
             std.debug.print("instance {s}\n", .{case[0]});
             return err;
         };
+    }
+}
+
+test "every strand format validates one instance alike" {
+    const text =
+        \\{"type": "object", "required": ["report"], "properties": {"report":
+        \\ {"type": "object", "required": ["city", "sky"], "additionalProperties": false,
+        \\  "properties": {"city": {"type": "string", "minLength": 2}, "sky": {"enum": ["clear", "cloudy"]}}}}}
+    ;
+    const Lenient = strand.json.Reading(.{ .duplicates = .by_type });
+    var s = try compile(testing.allocator, testing.io, strand.json, text, .{});
+    defer s.deinit();
+    // One report, its values text, which is all XML spells.
+    inline for (.{
+        .{ strand.json, "{\"report\": {\"city\": \"Porto\", \"sky\": \"clear\"}}" },
+        .{ strand.json.jsonc, "{\"report\": {\"city\": \"Porto\", \"sky\": \"clear\",},} // today's" },
+        .{ strand.json.json5, "{report: {city: 'Porto', sky: 'clear',},} // today's" },
+        .{ Lenient, "{\"report\": {\"city\": \"Porto\", \"sky\": \"clear\"}}" },
+        .{ strand.zon, ".{ .report = .{ .city = \"Porto\", .sky = \"clear\" } }" },
+        .{ strand.yaml, "report:\n  city: Porto\n  sky: clear\n" },
+        .{ strand.toml, "[report]\ncity = \"Porto\"\nsky = \"clear\"\n" },
+        .{ strand.xml, "<report><city>Porto</city><sky>clear</sky></report>" },
+        .{ strand.cbor, "\xa1\x66report\xa2\x64city\x65Porto\x63sky\x65clear" },
+        .{ strand.msgpack, "\x81\xa6report\x82\xa4city\xa5Porto\xa3sky\xa5clear" },
+    }) |case| {
+        const Format = case[0];
+        errdefer std.debug.print("format {s}\n", .{@typeName(Format)});
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const a = state.allocator();
+        var errors: []const Record = &.{};
+        try testing.expect(try s.validate(testing.io, a, Format, case[1], .{ .errors = &errors }));
+        try expect.equal(0, errors.len);
+        const invalid = try std.mem.replaceOwned(u8, a, case[1], "clear", "green");
+        try testing.expect(!try s.validate(testing.io, a, Format, invalid, .{ .errors = &errors }));
+        try expect.equal(1, errors.len);
+        try testing.expectEqualStrings("/report/sky", errors[0].instance_location);
+        try testing.expectEqualStrings("/properties/report/properties/sky/enum", errors[0].keyword_location);
+    }
+    // The schema itself in each of JSON's readings: the same program.
+    inline for (.{
+        .{ strand.json.jsonc, text ++ " // a report's" },
+        .{ strand.json.json5, text ++ " // a report's" },
+        .{ Lenient, text },
+    }) |case| {
+        var other = try compile(testing.allocator, testing.io, case[0], case[1], .{});
+        defer other.deinit();
+        try expect.equal(s.program.nodes.len, other.program.nodes.len);
+        try expect.equal(s.program.instructions.len, other.program.instructions.len);
     }
 }
 

@@ -198,7 +198,7 @@ pub const Registry = struct {
         };
         if (aegis.units.Bytes(usize).fromRaw(bytes.len).compare(r.limits.schema_bytes) == .gt) return error.TooLarge;
         const value = try r.arena.create(Value);
-        value.* = strand.json.parseLeaky(Value, r.arena, bytes, .{}, .{}) catch |err|
+        value.* = strand.json.parseLeaky(Value, r.arena, bytes, .{}) catch |err|
             return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
         try r.index(value, .{ .base = address, .dialect = d, .vocabularies = dialect.defaults(d) }, true);
         return value;
@@ -411,7 +411,7 @@ const expect = @import("shakedown").expect;
 /// `text` read as a document on `arena`.
 fn document(arena: std.mem.Allocator, text: []const u8) !*const Value {
     const value = try arena.create(Value);
-    value.* = try strand.json.parseLeaky(Value, arena, text, .{}, .{});
+    value.* = try strand.json.parseLeaky(Value, arena, text, .{});
     return value;
 }
 

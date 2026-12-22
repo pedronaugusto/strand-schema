@@ -17,6 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `.{ .errors = &errors, .downgraded = &passed }`, each a pointer to a slice. The two are
   independent, and both are empty where the validation fails.
 - **Breaking:** `Schema.validate` returns `Schema.ValidateError(Format)`, a named error set.
+- `Schema.compile` and `Schema.validate` also read `strand.json.jsonc`, `strand.json.json5` and
+  a `strand.json.Reading`.
 
 ## [0.1.3] - 2026-12-22
 

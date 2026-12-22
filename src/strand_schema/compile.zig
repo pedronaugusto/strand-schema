@@ -44,8 +44,8 @@ pub const Options = struct {
     /// A `pattern` or `patternProperties` spectra cannot run in linear time
     /// (a backreference, a lookbehind, a nested lookaround): refused with
     /// `UnsupportedPattern`, or compiled as an annotation and listed in
-    /// `Program.downgrades`, every validation that passes through it saying
-    /// so. Never run slowly, never silent.
+    /// `Program.downgrades`, and a validation names those it passed through.
+    /// Never run slowly.
     unsupported_pattern: enum { refuse, downgrade } = .refuse,
 };
 

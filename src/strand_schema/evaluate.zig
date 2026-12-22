@@ -58,7 +58,7 @@ pub const Scope = struct {
 /// (collecting errors) the keyword location it is reached by.
 pub const Root = struct { node: Node, scope: ?*const Scope, path: []const u8 = "" };
 
-/// One error of a `basic` output.
+/// Why an invalid instance is invalid: one failing keyword.
 pub const Record = struct {
     /// The JSON Pointer to the value that failed.
     instance_location: []const u8,
@@ -82,7 +82,7 @@ pub const Evaluator = struct {
     frames: usize = 0,
     /// Bytes of per-container state held now.
     state: usize = 0,
-    /// Collecting a `basic` output's errors, up to `Limits.errors`.
+    /// Keeping a record of each failing keyword, up to `Limits.errors`.
     collect: bool = false,
     records: std.ArrayList(Record) = .empty,
     /// Where in the instance the value being read is.

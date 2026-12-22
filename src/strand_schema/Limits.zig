@@ -12,7 +12,7 @@ frames: usize = 64 * 1024,
 /// `unevaluatedItems`, `uniqueItems`, `dependentRequired`,
 /// `dependentSchemas`), charged as it grows.
 state: Bytes = .literal("16MiB"),
-/// Errors a `basic` output collects before it stops.
+/// Records of why an instance is invalid that a validation gives.
 errors: usize = 100,
 /// The largest decimal exponent a number may have, in a schema or an
 /// instance: past it the number is refused, never approximated.

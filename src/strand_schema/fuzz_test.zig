@@ -69,22 +69,22 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
             const instance = gen.mutated(s, &buffer, &instances);
             var state: std.heap.ArenaAllocator = .init(testing.allocator);
             defer state.deinit();
-            const flag = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .flag = null }) catch return;
-            // `basic` gives the same verdict, or meets the same limit.
-            var errors: Schema.Errors = .{};
-            const basic = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .basic = &errors }) catch |err| switch (err) {
+            const verdict = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{}) catch return;
+            // Asked for its errors, it gives the same verdict, or meets a limit.
+            var errors: []const Schema.Record = &.{};
+            const explained = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .errors = &errors }) catch |err| switch (err) {
                 error.TooLarge, error.TooManyFrames, error.TooDeep => return,
                 else => return err,
             };
-            try expect.equal(flag, basic);
+            try expect.equal(verdict, explained);
             // An invalid verdict says why, unless no record is allowed; a valid
             // one has none.
             if (compiled.limits.errors == 0) {
-                try expect.equal(0, errors.records.len);
+                try expect.equal(0, errors.len);
             } else {
-                try expect.equal(basic, errors.records.len == 0);
+                try expect.equal(explained, errors.len == 0);
             }
-            try testing.expect(errors.records.len <= compiled.limits.errors);
+            try testing.expect(errors.len <= compiled.limits.errors);
         }
     }.one, .{ .cases = 5000, .seed = 0xf023 });
 }

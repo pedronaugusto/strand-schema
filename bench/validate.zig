@@ -42,7 +42,7 @@ fn document(gpa: std.mem.Allocator, items: usize) !Result {
 fn validateRow(c: *Context, s: *const schema.Schema, comptime Format: type, text: []const u8, units: u64) WorkError!void {
     for (0..units) |_| {
         _ = c.arena.reset(.retain_capacity);
-        if (!try s.validate(c.io, c.arena.allocator(), Format, text, .{ .flag = null })) return error.Invalid;
+        if (!try s.validate(c.io, c.arena.allocator(), Format, text, .{})) return error.Invalid;
     }
 }
 fn resultJson(c: *Context, units: u64) WorkError!void {

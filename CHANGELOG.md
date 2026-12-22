@@ -11,6 +11,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `Schema.compile` and `Schema.validate` take the document and the instance as
   `[]const u8`: pass the text, with no `.init(...)` around it.
 - **Breaking:** `Schema.Diagnostic` is `Schema.Diagnostics`.
+- **Breaking:** `Schema.validate` takes `Schema.ValidateOptions`, and `Output`, `Report` and
+  `Errors` are gone: `.{ .flag = null }` is `.{}`, `.{ .flag = &report }` is
+  `.{ .downgraded = &passed }` and `.{ .basic = &errors }` is
+  `.{ .errors = &errors, .downgraded = &passed }`, each a pointer to a slice. The two are
+  independent, and both are empty where the validation fails.
+- **Breaking:** `Schema.validate` returns `Schema.ValidateError(Format)`, a named error set.
 
 ## [0.1.3] - 2026-12-22
 

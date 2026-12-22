@@ -40,7 +40,7 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
             };
             const written = out.written();
             for ([_]*const Schema{ &encode, &decode }) |s| {
-                const valid = try s.validate(testing.io, a, json, written, .{ .flag = null });
+                const valid = try s.validate(testing.io, a, json, written, .{});
                 if (!valid) c.note("refused what strand wrote: {s}", .{written});
                 try testing.expect(valid);
             }
@@ -52,7 +52,7 @@ fn property(comptime T: type) fn (void, *shakedown.Case) anyerror!void {
             const reads = if (json.parseLeaky(T, a, mutated, .{}, .{})) |_| true else |_| false;
             // A number past `Limits.exponent` the validator refuses (`TooLarge`), never
             // approximated: refused, the document is not accepted.
-            const valid = decode.validate(testing.io, a, json, mutated, .{ .flag = null }) catch |err| switch (err) {
+            const valid = decode.validate(testing.io, a, json, mutated, .{}) catch |err| switch (err) {
                 error.TooLarge => false,
                 else => return err,
             };

@@ -15,6 +15,6 @@ pub fn main() void {
 fn validateOnce(gpa: std.mem.Allocator, io: std.Io) !bool {
     var s = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"type\": \"string\", \"format\": \"uri\", \"pattern\": \"^h\"}", .{ .formats = .assert });
     defer s.deinit();
-    var errors: strand_schema.Schema.Errors = .{};
-    return s.validate(io, gpa, strand.yaml, "http://example.com", .{ .basic = &errors });
+    var errors: []const strand_schema.Schema.Record = &.{};
+    return s.validate(io, gpa, strand.yaml, "http://example.com", .{ .errors = &errors });
 }

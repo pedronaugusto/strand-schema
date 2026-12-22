@@ -352,18 +352,19 @@ test "any schema and instance: streaming gives the verdict the specification's t
                 try randomInstance(a, s, &data, 0);
                 const value = try strand.json.parseLeaky(Value, a, data.items, .{}, .{});
                 const expected = valid(root, value, root);
-                const got = try compiled.validate(testing.io, a, strand.json, data.items, .{ .flag = null });
+                const got = try compiled.validate(testing.io, a, strand.json, data.items, .{});
                 expect.equal(expected, got) catch |err| {
                     std.debug.print("schema {s}\ninstance {s}\n", .{ text.items, data.items });
                     return err;
                 };
-                // `basic` gives the same verdict, and an invalid one says
-                // why, each record's instance location a value in the
-                // instance and its keyword location one in the schema.
-                var errors: Schema.Errors = .{};
-                try expect.equal(got, try compiled.validate(testing.io, a, strand.json, data.items, .{ .basic = &errors }));
-                try expect.equal(got, errors.records.len == 0);
-                for (errors.records) |r| {
+                // Asked for its errors, it gives the same verdict, and an
+                // invalid one says why, each record's instance location a
+                // value in the instance and its keyword location one in the
+                // schema.
+                var errors: []const Schema.Record = &.{};
+                try expect.equal(got, try compiled.validate(testing.io, a, strand.json, data.items, .{ .errors = &errors }));
+                try expect.equal(got, errors.len == 0);
+                for (errors) |r| {
                     try testing.expect(resolves(value, r.instance_location));
                     try testing.expect(std.mem.startsWith(u8, r.absolute_keyword_location, "urn:strand:schema#"));
                 }

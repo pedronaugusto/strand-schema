@@ -15,26 +15,17 @@ pub const Record = evaluate.Record;
 
 pub const Downgrade = Program.Downgrade;
 
-/// What a validation reports beside its verdict. Either way the keywords
-/// compiled as annotations (`unsupported_pattern = .downgrade`) that it
-/// passed through are named, so a verdict says what it did not check.
-pub const Output = union(enum) {
-    /// The verdict, and where given, the downgraded keywords it passed.
-    flag: ?*Report,
-    /// The verdict and, for an invalid instance, why: each failing keyword
-    /// on the path to the verdict, up to `Limits.errors`.
-    basic: *Errors,
-};
-
-/// A `flag` output's report, held in the validation's `scratch`.
-pub const Report = struct {
-    downgraded: []const Downgrade = &.{},
-};
-
-/// A `basic` output's errors, held in the validation's `scratch`.
-pub const Errors = struct {
-    records: []const Record = &.{},
-    downgraded: []const Downgrade = &.{},
+/// What a validation gives beside its verdict. Each list asked for is empty
+/// once the call begins and stays so where the validation fails; otherwise it
+/// is in the validation's `scratch`, valid until the caller resets it.
+pub const ValidateOptions = struct {
+    /// Why an invalid instance is invalid: each failing keyword on the path
+    /// to the verdict, up to `Limits.errors`. Null keeps no records, which is
+    /// faster.
+    errors: ?*[]const Record = null,
+    /// The keywords this validation passed that were compiled as annotations
+    /// (`unsupported_pattern = .downgrade`): what its verdict did not check.
+    downgraded: ?*[]const Downgrade = null,
 };
 
 /// The keywords compiled as annotations under `.downgrade`, with their
@@ -44,6 +35,19 @@ pub fn downgrades(s: *const Schema) []const Downgrade {
 }
 pub const Diagnostics = compiler.Diagnostics;
 pub const CompileError = compiler.Error;
+
+/// Everything validating an instance written in `Format` can fail with: the
+/// validation's own errors, and what reading the instance can.
+pub fn ValidateError(comptime Format: type) type {
+    return evaluate.Error || ParseError(Format, strand.core.Seeded(evaluate.Read)) || ParseError(Format, strand.json.Value);
+}
+
+/// What reading a `T` from `Format` fails with. strand's JSON names it for
+/// what a parse accepts (strictly, `.{}`); its other formats by the parse.
+fn ParseError(comptime Format: type, comptime T: type) type {
+    if (@hasDecl(Format, "Accept")) return Format.ParseError(T, .{});
+    return @typeInfo(@TypeOf(Format.parseLeaky(T, @as(std.mem.Allocator, undefined), "", .{}))).error_union.error_set;
+}
 
 arena: *std.heap.ArenaAllocator,
 program: Program,
@@ -76,8 +80,10 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
 /// `false`; an error is a malformed instance, a limit, or memory.
-pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, output: Output) !bool {
-    var e: evaluate.Evaluator = .{ .program = &s.program, .scratch = scratch, .limits = s.limits, .hash_key = undefined, .collect = output == .basic, .io = io };
+pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
+    if (options.errors) |out| out.* = &.{};
+    if (options.downgraded) |out| out.* = &.{};
+    var e: evaluate.Evaluator = .{ .program = &s.program, .scratch = scratch, .limits = s.limits, .hash_key = undefined, .collect = options.errors != null, .io = io };
     io.random(&e.hash_key);
     const at = e.open(&.{.{ .node = s.program.root, .scope = null }}) catch |err| {
         aegis.assert.invariant(e.state == 0, "no state is charged before the instance is read");
@@ -89,44 +95,50 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
         e.close(at);
         aegis.assert.invariant(e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
     }
-    var options: Format.ParseOptions = .{};
-    options.limits.depth = s.limits.depth;
+    var parsing: Format.ParseOptions = .{};
+    parsing.limits.depth = s.limits.depth;
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
-        const whole = try if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, scratch, instance, .{}, options) else Format.parseLeaky(strand.json.Value, scratch, instance, options);
+        const whole = try if (comptime @hasDecl(Format, "Accept")) Format.parseLeaky(strand.json.Value, scratch, instance, .{}, parsing) else Format.parseLeaky(strand.json.Value, scratch, instance, parsing);
         at.encoding = canonical.encodeAlloc(scratch, whole, s.limits.exponent) catch |err| return switch (err) {
             error.Invalid => error.TooLarge,
             else => |x| x,
         };
     }
     const read: evaluate.Read = .{ .e = &e, .at = at };
-    try if (comptime @hasDecl(Format, "Accept")) Format.parseLeakySeeded(read, scratch, instance, .{}, options) else Format.parseLeakySeeded(read, scratch, instance, options);
+    try if (comptime @hasDecl(Format, "Accept")) Format.parseLeakySeeded(read, scratch, instance, .{}, parsing) else Format.parseLeakySeeded(read, scratch, instance, parsing);
     const valid = at.outcome(0);
-    const passed = try scratch.alloc(Downgrade, e.passed.count());
-    for (e.passed.keys(), passed) |d, *out| out.* = s.program.downgrades[d];
-    switch (output) {
-        .flag => |report| if (report) |r| {
-            r.* = .{ .downgraded = passed };
-        },
-        .basic => |errors| {
-            errors.* = .{ .downgraded = passed };
-            if (!valid and s.limits.errors > 0) {
-                const indices = at.slots.items[at.roots.items[0]].errors.items;
-                if (indices.len == 0) {
-                    // Every record was made and dropped before the one that
-                    // decided: an invalid instance still says it is.
-                    const one = try scratch.alloc(Record, 1);
-                    one[0] = .{ .instance_location = "", .keyword_location = "", .absolute_keyword_location = s.program.node(s.program.root).location, .message = "the instance is invalid; the errors that say why went past Limits.errors" };
-                    errors.records = one;
-                } else {
-                    const records = try scratch.alloc(Record, @min(indices.len, s.limits.errors));
-                    for (records, indices[0..records.len]) |*r, i| r.* = e.records.items[i];
-                    errors.records = records;
-                }
-            }
-        },
-    }
+    // Both lists are made before either is given, so running out of memory
+    // for the second leaves the first empty too.
+    const records: []const Record = if (options.errors != null and !valid) try s.failures(&e, at) else &.{};
+    const passed: []const Downgrade = if (options.downgraded != null) try s.downgradesOf(&e) else &.{};
+    if (options.errors) |out| out.* = records;
+    if (options.downgraded) |out| out.* = passed;
     return valid;
+}
+
+/// The records of why the instance read at `at` is invalid, up to
+/// `Limits.errors`, on the validation's scratch.
+fn failures(s: *const Schema, e: *const evaluate.Evaluator, at: *const evaluate.Location) error{OutOfMemory}![]const Record {
+    if (s.limits.errors == 0) return &.{};
+    const indices = at.slots.items[at.roots.items[0]].errors.items;
+    if (indices.len == 0) {
+        // Every record was made and dropped before the one that decided: an
+        // invalid instance still says it is.
+        const one = try e.scratch.alloc(Record, 1);
+        one[0] = .{ .instance_location = "", .keyword_location = "", .absolute_keyword_location = s.program.node(s.program.root).location, .message = "the instance is invalid; the errors that say why went past Limits.errors" };
+        return one;
+    }
+    const records = try e.scratch.alloc(Record, @min(indices.len, s.limits.errors));
+    for (records, indices[0..records.len]) |*r, i| r.* = e.records.items[i];
+    return records;
+}
+
+/// The downgraded keywords the validation passed through, on its scratch.
+fn downgradesOf(s: *const Schema, e: *const evaluate.Evaluator) error{OutOfMemory}![]const Downgrade {
+    const passed = try e.scratch.alloc(Downgrade, e.passed.count());
+    for (e.passed.keys(), passed) |d, *out| out.* = s.program.downgrades[d];
+    return passed;
 }
 
 pub fn deinit(s: *Schema) void {
@@ -180,7 +192,7 @@ test "an instance streams through the schema: valid, invalid, and every branch a
         .{ "{\"a\": 3}", false },
     };
     for (cases) |case| {
-        const valid = try s.validate(testing.io, state.allocator(), strand.json, case[0], .{ .flag = null });
+        const valid = try s.validate(testing.io, state.allocator(), strand.json, case[0], .{});
         expect.equal(case[1], valid) catch |err| {
             std.debug.print("instance {s}\n", .{case[0]});
             return err;
@@ -188,7 +200,7 @@ test "an instance streams through the schema: valid, invalid, and every branch a
     }
 }
 
-test "a basic output says where an instance failed: the instance location, the keyword's, and its absolute location" {
+test "the errors say where an instance failed: the instance location, the keyword's, and its absolute location" {
     var s = try compile(testing.allocator, testing.io, strand.json,
         \\{"$id": "http://example.com/s.json", "type": "object",
         \\ "properties": {"a": {"$ref": "#/$defs/positive"}, "b": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
@@ -197,8 +209,8 @@ test "a basic output says where an instance failed: the instance location, the k
     defer s.deinit();
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
-    var errors: Errors = .{};
-    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": 0, \"b\": 5}", .{ .basic = &errors }));
+    var errors: []const Record = &.{};
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": 0, \"b\": 5}", .{ .errors = &errors }));
     const expected = [_][3][]const u8{
         .{ "", "/required", "http://example.com/s.json#/required" },
         .{ "/a", "/properties/a/$ref/minimum", "http://example.com/s.json#/$defs/positive/minimum" },
@@ -207,17 +219,17 @@ test "a basic output says where an instance failed: the instance location, the k
         .{ "/b", "/properties/b/anyOf/1/type", "http://example.com/s.json#/properties/b/anyOf/1/type" },
     };
     var found: usize = 0;
-    for (expected) |want| for (errors.records) |r| {
+    for (expected) |want| for (errors) |r| {
         if (std.mem.eql(u8, r.instance_location, want[0]) and std.mem.eql(u8, r.keyword_location, want[1]) and std.mem.eql(u8, r.absolute_keyword_location, want[2])) found += 1;
     };
     expect.equal(expected.len, found) catch |err| {
-        for (errors.records) |r| std.debug.print("{s} | {s} | {s} | {s}\n", .{ r.instance_location, r.keyword_location, r.absolute_keyword_location, r.message });
+        for (errors) |r| std.debug.print("{s} | {s} | {s} | {s}\n", .{ r.instance_location, r.keyword_location, r.absolute_keyword_location, r.message });
         return err;
     };
-    try expect.equal(expected.len, errors.records.len);
+    try expect.equal(expected.len, errors.len);
     // A valid instance has none.
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": 2, \"c\": 1}", .{ .basic = &errors }));
-    try expect.equal(0, errors.records.len);
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": 2, \"c\": 1}", .{ .errors = &errors }));
+    try expect.equal(0, errors.len);
 }
 
 test "per-container state is charged to Limits.state, and past it the validation stops" {
@@ -225,12 +237,12 @@ test "per-container state is charged to Limits.state, and past it the validation
     defer s.deinit();
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "[1, 2]", .{ .flag = null }));
-    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "[1, 1.0]", .{ .flag = null }));
-    try expect.failure(error.TooLarge, s.validate(testing.io, state.allocator(), strand.json, "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]", .{ .flag = null }));
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "[1, 2]", .{}));
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "[1, 1.0]", .{}));
+    try expect.failure(error.TooLarge, s.validate(testing.io, state.allocator(), strand.json, "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]", .{}));
 }
 
-test "a pattern spectra cannot run in linear time: refused, or downgraded and reported by every validation through it" {
+test "a pattern spectra cannot run in linear time: refused, or downgraded and named by a validation through it" {
     var d: Diagnostics = .{};
     const text = "{\"properties\": {\"a\": {\"pattern\": \"(a)\\\\1\"}}}";
     try expect.failure(error.UnsupportedPattern, compile(testing.allocator, testing.io, strand.json, text, .{ .diagnostics = &d }));
@@ -241,13 +253,80 @@ test "a pattern spectra cannot run in linear time: refused, or downgraded and re
     try testing.expectEqualStrings("urn:strand:schema#/properties/a/pattern", s.downgrades()[0].location);
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
-    var report: Report = .{};
+    var passed: []const Downgrade = &.{};
     // Through the downgraded keyword: valid, and saying what it did not check.
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": \"xyz\"}", .{ .flag = &report }));
-    try expect.equal(1, report.downgraded.len);
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": \"xyz\"}", .{ .downgraded = &passed }));
+    try expect.equal(1, passed.len);
     // Not through it: nothing to say.
-    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"b\": 1}", .{ .flag = &report }));
-    try expect.equal(0, report.downgraded.len);
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"b\": 1}", .{ .downgraded = &passed }));
+    try expect.equal(0, passed.len);
+}
+
+test "errors and downgraded are given together" {
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"properties\": {\"a\": {\"pattern\": \"(a)\\\\1\"}, \"b\": {\"type\": \"string\"}}}", .{ .unsupported_pattern = .downgrade });
+    defer s.deinit();
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const invalid = "{\"a\": \"xyz\", \"b\": 1}";
+    var errors: []const Record = &.{};
+    var passed: []const Downgrade = &.{};
+    try testing.expect(!try s.validate(testing.io, a, strand.json, invalid, .{ .errors = &errors, .downgraded = &passed }));
+    try expect.equal(1, errors.len);
+    try testing.expectEqualStrings("/b", errors[0].instance_location);
+    try expect.equal(1, passed.len);
+    try testing.expectEqualStrings("urn:strand:schema#/properties/a/pattern", passed[0].location);
+    // Each alone gives what it gives beside the other.
+    var alone: []const Record = &.{};
+    try testing.expect(!try s.validate(testing.io, a, strand.json, invalid, .{ .errors = &alone }));
+    try expect.equal(1, alone.len);
+    try testing.expectEqualStrings("/b", alone[0].instance_location);
+    var through: []const Downgrade = &.{};
+    try testing.expect(!try s.validate(testing.io, a, strand.json, invalid, .{ .downgraded = &through }));
+    try expect.equal(1, through.len);
+    // A valid instance has no errors, and still says what it did not check.
+    try testing.expect(try s.validate(testing.io, a, strand.json, "{\"a\": \"xyz\", \"b\": \"c\"}", .{ .errors = &errors, .downgraded = &passed }));
+    try expect.equal(0, errors.len);
+    try expect.equal(1, passed.len);
+}
+
+test "a validation that fails leaves both lists empty" {
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"properties\": {\"a\": {\"pattern\": \"(a)\\\\1\"}, \"b\": {\"type\": \"string\"}}}", .{ .unsupported_pattern = .downgrade });
+    defer s.deinit();
+    // What the lists held before the call: another validation's.
+    const earlier_records = [_]Record{.{ .instance_location = "", .keyword_location = "/type", .absolute_keyword_location = "urn:strand:schema#/type", .message = "" }};
+    const earlier_downgrades = [_]Downgrade{s.downgrades()[0]};
+    var errors: []const Record = &earlier_records;
+    var passed: []const Downgrade = &earlier_downgrades;
+    {
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        // A malformed instance.
+        try expect.failure(error.SyntaxError, s.validate(testing.io, state.allocator(), strand.json, "{\"a\": \"xyz\", \"b\": 1", .{ .errors = &errors, .downgraded = &passed }));
+        try expect.equal(0, errors.len);
+        try expect.equal(0, passed.len);
+    }
+    // Out of memory at each allocation in turn, those of the lists among them.
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        var failing: testing.FailingAllocator = .init(state.allocator(), .{ .fail_index = fail_index });
+        errors = &earlier_records;
+        passed = &earlier_downgrades;
+        const verdict = s.validate(testing.io, failing.allocator(), strand.json, "{\"a\": \"xyz\", \"b\": 1}", .{ .errors = &errors, .downgraded = &passed });
+        if (!failing.has_induced_failure) {
+            try expect.equal(false, try verdict);
+            try expect.equal(1, errors.len);
+            try expect.equal(1, passed.len);
+            break;
+        }
+        // The reader may do without an allocation it was refused.
+        if (verdict) |_| continue else |_| {
+            try expect.equal(0, errors.len);
+            try expect.equal(0, passed.len);
+        }
+    }
 }
 
 test "a validation checks for cancellation once per MiB, and a cancel stops it midway" {
@@ -271,12 +350,12 @@ test "a validation checks for cancellation once per MiB, and a cancel stops it m
         .{ .at = .{ .nth = .{ .call = .checkCancel, .n = 3 } }, .fault = .cancel },
     } });
     defer fio.deinit();
-    try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.json, text.items, .{ .flag = null }));
+    try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.json, text.items, .{}));
     try expect.equal(3, fio.count(.checkCancel));
     // Uncanceled, the whole instance is read and checked six times.
     fio.reset();
     try fio.setPlan(&.{});
-    try testing.expect(try s.validate(fio.io(), state.allocator(), strand.json, text.items, .{ .flag = null }));
+    try testing.expect(try s.validate(fio.io(), state.allocator(), strand.json, text.items, .{}));
     try expect.equal(6, fio.count(.checkCancel));
 }
 
@@ -299,7 +378,7 @@ test "numbers by their value, past a double's precision, and patterns as ECMAScr
     for (cases) |c| {
         var s = try compile(testing.allocator, testing.io, strand.json, c.schema, .{});
         defer s.deinit();
-        try expect.equal(c.valid, try s.validate(testing.io, a, strand.json, c.instance, .{ .flag = null }));
+        try expect.equal(c.valid, try s.validate(testing.io, a, strand.json, c.instance, .{}));
     }
     // `(?i)` is Rust's syntax, not ECMA-262's: the schema is not valid.
     try expect.failure(error.Invalid, compile(testing.allocator, testing.io, strand.json, "{\"pattern\": \"(?i)a\"}", .{}));

@@ -30,18 +30,18 @@ pub fn main(init: std.process.Init) !void {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     const good = "{\"city\": \"Lisbon\", \"celsius\": 21.5, \"observed\": \"2026-10-14T09:30:00Z\"}";
-    std.debug.assert(try schema.validate(io, scratch.allocator(), strand.json, good, .{ .flag = null }));
+    std.debug.assert(try schema.validate(io, scratch.allocator(), strand.json, good, .{}));
 
-    // An invalid result is `false`, never an error; `basic` says where and why.
-    var errors: strand_schema.Schema.Errors = .{};
+    // An invalid result is `false`, never an error; `errors` says where and why.
+    var errors: []const strand_schema.Schema.Record = &.{};
     const bad = "{\"city\": \"\", \"celsius\": -300, \"observed\": \"yesterday\"}";
-    std.debug.assert(!try schema.validate(io, scratch.allocator(), strand.json, bad, .{ .basic = &errors }));
-    std.debug.assert(errors.records.len == 3);
-    std.debug.assert(std.mem.eql(u8, errors.records[0].instance_location, "/city"));
+    std.debug.assert(!try schema.validate(io, scratch.allocator(), strand.json, bad, .{ .errors = &errors }));
+    std.debug.assert(errors.len == 3);
+    std.debug.assert(std.mem.eql(u8, errors[0].instance_location, "/city"));
 
     // The same schema reads the same result from YAML.
     const yaml = "city: Porto\ncelsius: 18\n";
-    std.debug.assert(try schema.validate(io, scratch.allocator(), strand.yaml, yaml, .{ .flag = null }));
+    std.debug.assert(try schema.validate(io, scratch.allocator(), strand.yaml, yaml, .{}));
 
     // --- README:validate ---
 }

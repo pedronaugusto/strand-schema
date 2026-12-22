@@ -298,9 +298,9 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                     const instance = try text(a, member(t.object, "data").?);
                     var scratch: std.heap.ArenaAllocator = .init(gpa);
                     defer scratch.deinit();
-                    var report: Schema.Report = .{};
-                    _ = try schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{ .flag = &report });
-                    if (report.downgraded.len == 0) {
+                    var passed: []const Schema.Downgrade = &.{};
+                    _ = try schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{ .downgraded = &passed });
+                    if (passed.len == 0) {
                         std.debug.print("{s} {s} \"{s}\": a downgraded pattern's validation did not say so\n", .{ @tagName(d), file.name, description });
                         tally.failed += 1;
                     }
@@ -316,7 +316,7 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                 const expected = member(t.object, "valid").?.boolean;
                 var scratch: std.heap.ArenaAllocator = .init(gpa);
                 defer scratch.deinit();
-                const valid = schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{ .flag = null }) catch |err| {
+                const valid = schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{}) catch |err| {
                     std.debug.print("{s} {s} \"{s}\" / \"{s}\": {s}\n", .{ @tagName(d), file.name, description, member(t.object, "description").?.string, @errorName(err) });
                     tally.failed += 1;
                     continue;
@@ -326,7 +326,7 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                     const data = member(t.object, "data").?;
                     const spelled: ?[]const u8 = if (Format == strand.yaml) try yamlText(scratch.allocator(), data) else try tomlText(scratch.allocator(), data);
                     if (spelled) |other| {
-                        const again = schema.validate(std.testing.io, scratch.allocator(), Format, other, .{ .flag = null }) catch |err| blk: {
+                        const again = schema.validate(std.testing.io, scratch.allocator(), Format, other, .{}) catch |err| blk: {
                             std.debug.print("{s} {s} \"{s}\" / \"{s}\" as {s}: {s}\n{s}\n", .{ @tagName(d), file.name, description, member(t.object, "description").?.string, name, @errorName(err), other });
                             tally.failed += 1;
                             break :blk expected;

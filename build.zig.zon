@@ -33,8 +33,8 @@
         // uplink's codecs, `uplink.wire`: RFC 3986 and 3987 for URI
         // references and the URI and IRI formats.
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.11.3#602313b4ee30472c6eac32aa9b1c8e2a821e476a",
-            .hash = "uplink-0.11.3-0eVSJhQ6HwAolM0whOid2LaCHP6CmSgL-u6WLkyeGQG8",
+            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.12.1#6525c4c52778cc8b417f359c678188b8bf5f204d",
+            .hash = "uplink-0.12.1-0eVSJvPBIwC-jGHBybiFuQWyH8apLaLiXyoEamWjbbgi",
         },
         // ECMAScript patterns in linear time: `pattern`,
         // `patternProperties` and the `regex` format.

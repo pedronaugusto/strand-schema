@@ -1,17 +1,18 @@
 # strand_schema
 
-JSON Schema validation for every format [strand](https://github.com/pedronaugusto/strand)
-reads.
+JSON Schema validation for JSON, YAML, TOML and the other structured formats
+[strand](https://github.com/pedronaugusto/strand) reads.
 
-`strand_schema` validates any document strand reads against a JSON Schema: draft 2020-12
-with every vocabulary, and 2019-09 and draft-07 by `$schema`. It reads through
+`strand_schema` validates JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack
+against a JSON Schema: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by
+`$schema`. A schema itself is written in any format strand reads. It reads through
 strand's core, and through uplink's codecs for URIs, spectra for ECMAScript patterns and
 almanac for RFC 3339 dates and times. `Schema.compile` reads a schema once into a program; `Schema.validate`
 streams an instance through it with no tree in memory, every branch of `anyOf`, `oneOf`
 and their kin read in the same pass. Numbers compare as exact decimals, so `1.0` equals
 `1` and `multipleOf` is never rounded. An invalid instance is `false`, never an error;
-`.basic` output gives each failing keyword with its instance location, its keyword
-location and its absolute location.
+asked for its `.errors`, a validation gives each failing keyword with its instance location,
+its keyword location and its absolute location.
 
 References resolve by RFC 3986 against `$id`, anchors and JSON Pointers, the official
 meta-schemas built in, remote documents only through a `Loader` the caller supplies.
@@ -22,9 +23,9 @@ unless `.formats = .assert`, and then each is a strict recognizer of its RFC's g
 `idn-hostname` and `idn-email` check IDNA2008 validity as written, and a caller who wants
 UTS #46 mapping applies xenoglyph's `idna.toAscii` first. A pattern spectra cannot run
 in linear time is refused, or with `.unsupported_pattern = .downgrade` compiled as an
-annotation that every validation passing through it reports. Every bound is a
-`schema.Limits` field: frames, per container state, errors, exponent, depth, schema size,
-subschemas and reference chains.
+annotation, and a validation's `.downgraded` names those it passed through. Every bound is
+a `strand_schema.Limits` field: frames, per container state, errors, exponent, depth,
+schema size, subschemas and reference chains.
 [examples/validate.zig](examples/validate.zig) checks a tool's result.
 
 <!-- BEGIN GENERATED zig build docs -- validate -->

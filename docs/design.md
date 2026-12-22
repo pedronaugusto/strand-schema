@@ -7,8 +7,10 @@ How strand_schema validates, and what it holds itself to.
 In: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by `$schema` (the
 dialects differ in the compiler's tables only; the evaluator is one); references by RFC
 3986 against `$id`, anchors and JSON Pointer fragments, the official meta-schemas
-built in, remote documents only through the caller's `Loader`; `flag` and `basic`
-output; every format strand reads, and a Zig value through the core's encoder.
+built in, remote documents only through the caller's `Loader`; the verdict alone or
+with the failing keywords, the specification's `flag` and `basic` output; instances in
+JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack, and schemas in every
+format strand reads.
 
 Out, by decision:
 
@@ -16,8 +18,9 @@ Out, by decision:
   compiler tables.
 - Custom vocabularies and keywords: a meta-schema requiring a vocabulary strand_schema
   does not know is refused, as the specification asks.
-- CDDL for CBOR, until a consumer asks; ZON, whose validation is decoding into its Zig
-  type.
+- CDDL for CBOR, until a consumer asks.
+- Instances in CSV, INI, `.env` and URL-encoded forms: `const`, `enum` and `uniqueItems`
+  read a value a second time, which strand's readers of those cannot do.
 - Fetching remote schemas: the caller's loader does it.
 
 `Limits` bound what a hostile schema or instance can buy: the schema's bytes and
@@ -31,8 +34,9 @@ validates an instance by streaming the core's events through it, with no tree.
 The validator is a seed: `Schema.validate` parses the instance with
 `parseLeakySeeded` and its `Read` seed, which reads one value through its access
 carrying the validation's work, and hands each member and item a seed of its own,
-so every format the core reads can be validated. At each value the schemas that apply there are slots, side
-by side, each settled at the value's end from its checks and its children's.
+so one evaluator validates every format whose values can be read again. At each
+value the schemas that apply there are slots, side by side, each settled at the
+value's end from its checks and its children's.
 
 A schema that can apply itself again at the same instance location, reading none
 of the instance (a `$ref` back to itself, through `allOf`, `anyOf`, `oneOf`, `not`,
@@ -51,7 +55,7 @@ ECMA-262 reading for `regex`, and grammars of strand's own for the rest.
 caller who wants UTS #46's mapping of user input first applies xenoglyph's
 `idna.toAscii`. `pattern` and `patternProperties` run on spectra's ECMAScript
 dialect; one spectra cannot run in linear time is refused, or under
-`unsupported_pattern = .downgrade` compiled as an annotation that every validation
-passing through it reports. A validation checks its `Io` for cancellation once per
-MiB of instance read.
+`unsupported_pattern = .downgrade` compiled as an annotation, and
+`ValidateOptions.downgraded` names those a validation passed through. A validation
+checks its `Io` for cancellation once per MiB of instance read.
 

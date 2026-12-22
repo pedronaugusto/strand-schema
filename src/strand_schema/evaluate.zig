@@ -14,8 +14,8 @@
 //! value's canonical encoding, for `const`, `enum` and `uniqueItems`, is the
 //! one place a value is held whole. Each slot knows the resources entered on
 //! the way to it, the dynamic scope a `$dynamicRef` or `$recursiveRef`
-//! searches. The reading is a strand seed (`Read`), so every format the core
-//! reads is validated alike.
+//! searches. The reading is a strand seed (`Read`), so every format whose
+//! values can be read a second time is validated alike.
 const std = @import("std");
 const aegis = @import("aegis");
 const strand = @import("strand");

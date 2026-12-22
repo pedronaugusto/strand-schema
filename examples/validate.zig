@@ -2,9 +2,8 @@
 //! the schema compiled once, each result validated by streaming it, a failure
 //! read as a result and the reasons with it.
 //!
-//! `zig build examples` builds AND runs this, against strand built with
-//! `.schema = true`; `zig build docs -- validate` extracts the region between
-//! the validate markers into README.md.
+//! `zig build examples` builds AND runs this; `zig build docs -- validate`
+//! extracts the region between the validate markers into README.md.
 
 const std = @import("std");
 const strand = @import("strand");

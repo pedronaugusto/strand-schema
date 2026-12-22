@@ -17,7 +17,8 @@ pub const Downgrade = Program.Downgrade;
 
 /// What a validation gives beside its verdict. Each list asked for is empty
 /// once the call begins and stays so where the validation fails; otherwise it
-/// is in the validation's `scratch`, valid until the caller resets it.
+/// is in the validation's `scratch`, valid until the caller resets it, and
+/// what it names may be the schema's, valid until its `deinit`.
 pub const ValidateOptions = struct {
     /// Why an invalid instance is invalid: each failing keyword on the path
     /// to the verdict, up to `Limits.errors`. Null keeps no records, which is
@@ -49,10 +50,11 @@ limits: Limits,
 /// The schema `document` holds, written in any format strand reads
 /// (`strand.json`, `strand.json.jsonc`, `strand.json.json5`, a
 /// `strand.json.Reading`, `strand.yaml`, `strand.toml`, ...), compiled. The
-/// schema owns what it compiled until `deinit`, and nothing of `document`'s.
-/// `io` is the loader's, for a remote document. A keyword's number is in
-/// JSON's spelling: another its format allows (`0x10`, `.5`, `1_000`) is
-/// `error.Invalid`, as is any number in `cbor` or `msgpack`.
+/// schema owns what it compiled until `deinit`, a copy of `document` with it:
+/// the caller may free `document` once this returns. `io` is the loader's,
+/// for a remote document. A keyword's number is in JSON's spelling: another
+/// its format allows (`0x10`, `.5`, `1_000`) is `error.Invalid`, as is any
+/// number in `cbor` or `msgpack`.
 pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
     if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
     const arena = try gpa.create(std.heap.ArenaAllocator);
@@ -63,7 +65,9 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     }
     const a = arena.allocator();
     const root = try a.create(strand.json.Value);
-    root.* = Format.parseLeaky(strand.json.Value, a, document, .{}) catch |err|
+    // The parse borrows what it reads, so it reads the schema's own copy.
+    const owned = try a.dupe(u8, document);
+    root.* = Format.parseLeaky(strand.json.Value, a, owned, .{}) catch |err|
         return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
 }
@@ -173,6 +177,23 @@ test "a schema compiles from any format strand reads, and owns what it compiled"
     var d: Diagnostics = .{};
     try expect.failure(error.ReferenceCycle, compile(testing.allocator, testing.io, strand.json, "{\"$ref\": \"#\"}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("urn:strand:schema#", d.location());
+}
+
+test "a schema outlives the document it was compiled from" {
+    const text = "{\"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"], \"additionalProperties\": false}";
+    var s = made: {
+        const document = try testing.allocator.dupe(u8, text);
+        defer testing.allocator.free(document);
+        const compiled = try compile(testing.allocator, testing.io, strand.json, document, .{});
+        @memset(document, 'x');
+        break :made compiled;
+    };
+    defer s.deinit();
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"city\": \"Porto\"}", .{}));
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "{\"city\": 1}", .{}));
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "{\"town\": \"Porto\"}", .{}));
 }
 
 test "an instance streams through the schema: valid, invalid, and every branch at once" {

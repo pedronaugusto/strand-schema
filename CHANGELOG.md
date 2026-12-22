@@ -20,6 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Schema.compile` and `Schema.validate` also read `strand.json.jsonc`, `strand.json.json5` and
   a `strand.json.Reading`.
 
+### Fixed
+
+- A `Schema` keeps its own copy of the document it was compiled from: the caller may free the
+  document once `Schema.compile` returns, where property names pointed into it.
+
 ## [0.1.3] - 2026-12-22
 
 ### Changed

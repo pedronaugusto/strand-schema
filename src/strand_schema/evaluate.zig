@@ -9,12 +9,11 @@
 //! children's, the deepest first. Memory is that of the values open at once:
 //! each has a level of its own, given back and used again for the next value
 //! as deep. It is their slots, bounded by `Limits.frames`; per object a bit for
-//! each name its schemas mention; and, charged to `Limits.state`, where a
-//! keyword needs it a bit per member or item for `unevaluatedProperties` and
-//! `unevaluatedItems` and a keyed hash per item for `uniqueItems`, and why each
-//! slot failed where the errors are asked for. A value's canonical encoding,
-//! for `const`, `enum` and `uniqueItems`, is the one place a value is held
-//! whole. Each slot knows the resources entered on the way to it, the dynamic
+//! each name its schemas mention; and, charged to `Limits.state`, two bits per
+//! member or item where `unevaluatedProperties` or `unevaluatedItems` needs
+//! them, a keyed hash per item for `uniqueItems`, and why each slot failed where
+//! the errors are asked for. A value's canonical encoding, for `const`, `enum`
+//! and `uniqueItems`, is the one place a value is held whole. Each slot knows the resources entered on the way to it, the dynamic
 //! scope a `$dynamicRef` or `$recursiveRef` searches. The reading is a strand
 //! seed (`Read`), so every format whose values can be read a second time is
 //! validated alike.
@@ -368,6 +367,8 @@ pub const Location = struct {
     /// Some slot reads `unevaluatedProperties` or `unevaluatedItems`: every
     /// slot keeps which members or items it evaluated.
     tracking: bool = false,
+    /// How many members or items each slot has room for, where tracking.
+    tracked: usize = 0,
     /// Some slot reads `uniqueItems`.
     unique: bool = false,
     /// What the value read here is, where it is a container.
@@ -709,17 +710,18 @@ const Owner = struct {
     evaluates: bool = false,
 };
 
-/// Grows every slot's tracking by one member or item, charged to the state.
+/// Room in every slot's tracking for the member or item at `index`, the next
+/// one: twice what there was, once that is full, charged to the state.
 fn track(e: *Evaluator, at: *Location, index: u64) Error!void {
-    if (!at.tracking) return;
-    const len: usize = @intCast(index + 1);
+    if (!at.tracking or index < at.tracked) return;
+    const room = @max(64, at.tracked * 2);
+    // Two bits for each, in every slot.
+    try e.charge(at, at.slots.items.len * ((room - at.tracked) / 4));
     for (at.slots.items) |*s| {
-        try s.evaluated.resize(at.memory, len, false);
-        try s.unevaluated_valid.resize(at.memory, len, false);
+        try s.evaluated.resize(at.memory, room, false);
+        try s.unevaluated_valid.resize(at.memory, room, false);
     }
-    // Two bits a slot, rounded up a byte a member.
-    const bytes = at.slots.items.len / 4 + 1;
-    try e.charge(at, bytes);
+    at.tracked = room;
 }
 
 fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !void {

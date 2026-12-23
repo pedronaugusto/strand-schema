@@ -70,6 +70,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A failure in a branch that passes (`anyOf`, `if`, `contains`, `not`) takes nothing from the
   `Limits.errors` a validation gives, so an invalid instance always says which keywords made it
   so. What it keeps of failures until then is charged to `Limits.state`.
+- `unevaluatedItems` and `unevaluatedProperties` take memory in proportion to the container, and
+  charge `Limits.state` what they take.
 
 ## [0.1.3] - 2026-12-22
 

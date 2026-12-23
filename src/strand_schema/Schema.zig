@@ -616,6 +616,27 @@ test "a validation holds what the values open at once need, however many it read
     }
 }
 
+test "tracking which items were evaluated takes memory in proportion to the array" {
+    const a = testing.allocator;
+    var s = try compile(a, testing.io, strand.json, "{\"unevaluatedItems\": true}", .{});
+    defer s.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    for (0..200_000) |i| try text.appendSlice(a, if (i == 0) "[1" else ",1");
+    try text.append(a, ']');
+    // Two bits an item are 50 KB; copied for every 64th item, 150 MB.
+    const room = try a.alloc(u8, 1 << 20);
+    defer a.free(room);
+    var fixed: std.heap.FixedBufferAllocator = .init(room);
+    try testing.expect(try s.validate(testing.io, fixed.allocator(), strand.json, text.items, .{}));
+    // Charged as it grows: 16 bytes for each 64 items.
+    var small = try compile(a, testing.io, strand.json, "{\"unevaluatedItems\": true}", .{ .limits = .{ .state = .fromRaw(1024) } });
+    defer small.deinit();
+    fixed.reset();
+    try testing.expect(try small.validate(testing.io, fixed.allocator(), strand.json, "[1, 2, 3]", .{}));
+    try expect.failure(error.TooLarge, small.validate(testing.io, fixed.allocator(), strand.json, text.items, .{}));
+}
+
 test "per-container state is charged to Limits.state, and past it the validation stops" {
     var s = try compile(testing.allocator, testing.io, strand.json, "{\"uniqueItems\": true}", .{ .limits = .{ .state = .fromRaw(64) } });
     defer s.deinit();

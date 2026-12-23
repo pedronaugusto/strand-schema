@@ -486,6 +486,43 @@ test "the errors say where an instance failed: the instance location, the keywor
     try expect.equal(0, errors.len);
 }
 
+test "a schema only a pointer reaches sits where it is, and its identifiers name nothing" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var s = try compile(testing.allocator, testing.io, strand.json,
+        \\{"properties": {"id": {"$ref": "#/components/schemas/Id"}, "owner": {"$ref": "#/components/schemas/a~1b"}},
+        \\ "components": {"schemas": {"Id": {"type": "integer", "pattern": "(a)\\1"}, "a/b": {"properties": {"name": {"type": "string"}}}}}}
+    , .{ .unsupported_pattern = .downgrade });
+    defer s.deinit();
+    try expect.equal(1, s.downgrades().len);
+    try testing.expectEqualStrings("urn:strand:schema#/components/schemas/Id/pattern", s.downgrades()[0].location);
+    var errors: []const Record = &.{};
+    try testing.expect(!try s.validate(testing.io, a, strand.json, "{\"id\": \"x\", \"owner\": {\"name\": 1}}", .{ .errors = &errors }));
+    try expect.equal(2, errors.len);
+    try testing.expectEqualStrings("urn:strand:schema#/components/schemas/Id/type", errors[0].absolute_keyword_location);
+    try testing.expectEqualStrings("urn:strand:schema#/components/schemas/a~1b/properties/name/type", errors[1].absolute_keyword_location);
+    // An anchor there, or on a schema that begins no resource, is not where a
+    // searching reference lands.
+    for ([_][]const u8{
+        \\{"$schema": "https://json-schema.org/draft/2019-09/schema", "$recursiveAnchor": true, "x": {"y": {"type": "integer"}},
+        \\ "properties": {"child": {"$recursiveRef": "#"}, "n": {"$ref": "#/x/y"}}}
+        ,
+        \\{"$schema": "https://json-schema.org/draft/2019-09/schema", "$recursiveAnchor": true,
+        \\ "properties": {"child": {"$recursiveRef": "#"}, "n": {"$recursiveAnchor": true, "type": "integer"}}}
+        ,
+        \\{"$dynamicAnchor": "m", "x": {"y": {"$dynamicAnchor": "m", "type": "integer"}},
+        \\ "properties": {"child": {"$dynamicRef": "#m"}, "n": {"$ref": "#/x/y"}}}
+        ,
+    }) |text| {
+        errdefer std.debug.print("schema {s}\n", .{text});
+        var searching = try compile(testing.allocator, testing.io, strand.json, text, .{});
+        defer searching.deinit();
+        try testing.expect(try searching.validate(testing.io, a, strand.json, "{\"child\": {}}", .{}));
+        try testing.expect(!try searching.validate(testing.io, a, strand.json, "{\"child\": {\"n\": \"x\"}}", .{}));
+    }
+}
+
 test "per-container state is charged to Limits.state, and past it the validation stops" {
     var s = try compile(testing.allocator, testing.io, strand.json, "{\"uniqueItems\": true}", .{ .limits = .{ .state = .fromRaw(64) } });
     defer s.deinit();

@@ -138,7 +138,7 @@ const Compiler = struct {
 
     fn run(c: *Compiler, root: *const Value, options: Options) Error!Program {
         const start = try c.registry.add(options.retrieval, root, options.dialect orelse .draft2020_12);
-        const first = try c.nodeFor(start.value, start.scope);
+        const first = try c.nodeFor(start.value);
         try c.drain();
         // The schemas a dynamic search may land on, each compiled.
         while (true) {
@@ -150,13 +150,14 @@ const Compiler = struct {
         try c.checkCycles();
         var dynamic: std.ArrayList(Program.DynamicAnchor) = .empty;
         var recursive: std.ArrayList(Program.RecursiveRoot) = .empty;
-        for (c.nodes.items, c.scopes.items, 0..) |info, scope, i| {
-            const n = c.nodeAt(i);
-            if (info.source.* != .object) continue;
-            if (scope.dialect == .draft2020_12) if (member(info.source.object, "$dynamicAnchor")) |a| if (a.* == .string) {
-                try dynamic.append(c.arena, .{ .base = scope.base, .name = a.string, .node = n });
-            };
-            if (scope.recursive_anchor) try recursive.append(c.arena, .{ .base = scope.base, .node = n });
+        var anchors = c.registry.anchors.iterator();
+        while (anchors.next()) |entry| {
+            if (!entry.value_ptr.dynamic) continue;
+            const n = c.memo.get(entry.value_ptr.value) orelse continue;
+            try dynamic.append(c.arena, .{ .base = entry.key_ptr.base, .name = entry.key_ptr.name, .node = n });
+        }
+        for (c.scopes.items, 0..) |scope, i| {
+            if (scope.recursive_anchor) try recursive.append(c.arena, .{ .base = scope.base, .node = c.nodeAt(i) });
         }
         return .{ .nodes = c.nodes.items, .instructions = c.instructions.items, .root = first, .dynamic_anchors = dynamic.items, .recursive_roots = recursive.items, .downgrades = c.downgrades.items };
     }
@@ -170,14 +171,13 @@ const Compiler = struct {
         while (c.queue.pop()) |n| try c.compileNode(n);
     }
 
-    /// The node for the schema `value`, made and queued the first time;
-    /// `around` is its scope where the registry read none (a schema a
-    /// pointer reached somewhere no schema is expected).
-    fn nodeFor(c: *Compiler, value: *const Value, around: Scope) Error!Node {
+    /// The node for `value`, a schema the registry read, made and queued the
+    /// first time.
+    fn nodeFor(c: *Compiler, value: *const Value) Error!Node {
         if (c.memo.get(value)) |n| return n;
         if (c.nodes.items.len >= c.limits.subschemas) return error.TooLarge;
         const at = c.nodes.items.len;
-        const scope = c.registry.scopes.get(value) orelse around;
+        const scope = c.registry.targetOf(value).scope;
         try c.nodes.append(c.arena, .{ .verdict = .keywords, .source = value, .base = scope.base, .place = scope.place });
         const n = c.nodeAt(at);
         try c.scopes.append(c.arena, scope);
@@ -241,7 +241,7 @@ const Compiler = struct {
         var patterned: ?[]const Program.PatternProperty = &.{};
         if (present.get(.pattern_properties)) |p| {
             c.keyword = .pattern_properties;
-            patterned = try c.patternList(p, scope, downgraded);
+            patterned = try c.patternList(p, downgraded);
         }
         var it = present.iterator();
         while (it.next()) |entry| {
@@ -281,34 +281,34 @@ const Compiler = struct {
                 .min_properties => try c.emit(ops, k, .{ .min_properties = try c.count(v) }),
                 .max_properties => try c.emit(ops, k, .{ .max_properties = try c.count(v) }),
                 .required => try c.emit(ops, k, .{ .required = try strings(c.arena, v) }),
-                .properties => try c.emit(ops, k, .{ .properties = try c.propertyList(v, scope) }),
+                .properties => try c.emit(ops, k, .{ .properties = try c.propertyList(v) }),
                 .pattern_properties => if (patterned) |list| try c.emit(ops, k, .{ .pattern_properties = list }),
-                .additional_properties => try c.additionalProperties(ops, present, patterned, v, scope, downgraded),
-                .property_names => try c.emit(ops, k, .{ .property_names = try c.schema(v, scope) }),
+                .additional_properties => try c.additionalProperties(ops, present, patterned, v, downgraded),
+                .property_names => try c.emit(ops, k, .{ .property_names = try c.schema(v) }),
                 .dependent_required => {
                     const entries = try object(v);
                     const out = try c.arena.alloc(Program.Dependency, entries.len);
                     for (entries, out) |e, *o| o.* = .{ .name = e.key, .required = try strings(c.arena, &e.value) };
                     try c.emit(ops, k, .{ .dependent_required = out });
                 },
-                .dependent_schemas => try c.emit(ops, k, .{ .dependent_schemas = try c.propertyList(v, scope) }),
-                .dependencies => try c.dependencies(ops, v, scope),
-                .all_of => try c.emit(ops, k, .{ .all_of = try c.schemaList(v, scope) }),
-                .any_of => try c.emit(ops, k, .{ .any_of = try c.schemaList(v, scope) }),
-                .one_of => try c.emit(ops, k, .{ .one_of = try c.schemaList(v, scope) }),
-                .not => try c.emit(ops, k, .{ .not = try c.schema(v, scope) }),
+                .dependent_schemas => try c.emit(ops, k, .{ .dependent_schemas = try c.propertyList(v) }),
+                .dependencies => try c.dependencies(ops, v),
+                .all_of => try c.emit(ops, k, .{ .all_of = try c.schemaList(v) }),
+                .any_of => try c.emit(ops, k, .{ .any_of = try c.schemaList(v) }),
+                .one_of => try c.emit(ops, k, .{ .one_of = try c.schemaList(v) }),
+                .not => try c.emit(ops, k, .{ .not = try c.schema(v) }),
                 .@"if" => {
-                    const then = if (present.get(.then)) |t| try c.schema(t, scope) else null;
-                    const otherwise = if (present.get(.@"else")) |e| try c.schema(e, scope) else null;
-                    try c.emit(ops, k, .{ .conditional = .{ .@"if" = try c.schema(v, scope), .then = then, .@"else" = otherwise } });
+                    const then = if (present.get(.then)) |t| try c.schema(t) else null;
+                    const otherwise = if (present.get(.@"else")) |e| try c.schema(e) else null;
+                    try c.emit(ops, k, .{ .conditional = .{ .@"if" = try c.schema(v), .then = then, .@"else" = otherwise } });
                 },
                 // Read with `if`; alone, they do nothing.
                 .then, .@"else" => {},
-                .prefix_items => try c.emit(ops, k, .{ .prefix_items = try c.schemaList(v, scope) }),
-                .items => try c.itemsKeyword(ops, d, present, v, scope),
+                .prefix_items => try c.emit(ops, k, .{ .prefix_items = try c.schemaList(v) }),
+                .items => try c.itemsKeyword(ops, d, present, v),
                 // Only after an array `items`; otherwise it does nothing.
                 .additional_items => if (present.get(.items)) |items| if (items.* == .array) {
-                    try c.emit(ops, k, .{ .items = .{ .from = items.array.len, .node = try c.schema(v, scope) } });
+                    try c.emit(ops, k, .{ .items = .{ .from = items.array.len, .node = try c.schema(v) } });
                 },
                 .contains => {
                     var min: u64 = 1;
@@ -316,15 +316,15 @@ const Compiler = struct {
                     if (present.get(.min_contains)) |m| min = try c.count(m);
                     if (present.get(.max_contains)) |m| max = try c.count(m);
                     c.keyword = k;
-                    try c.emit(ops, k, .{ .contains = .{ .node = try c.schema(v, scope), .min = min, .max = max, .evaluates = d == .draft2020_12 } });
+                    try c.emit(ops, k, .{ .contains = .{ .node = try c.schema(v), .min = min, .max = max, .evaluates = d == .draft2020_12 } });
                 },
                 // Read with `contains`; alone, they do nothing.
                 .min_contains, .max_contains => _ = try c.count(v),
                 .ref => try c.emit(ops, k, .{ .ref = try c.reference(scope, try string(v)) }),
                 .dynamic_ref => try c.dynamicRef(ops, v, scope),
                 .recursive_ref => try c.recursiveRef(ops, v, scope),
-                .unevaluated_items => try c.emit(ops, k, .{ .unevaluated_items = try c.schema(v, scope) }),
-                .unevaluated_properties => try c.emit(ops, k, .{ .unevaluated_properties = try c.schema(v, scope) }),
+                .unevaluated_items => try c.emit(ops, k, .{ .unevaluated_items = try c.schema(v) }),
+                .unevaluated_properties => try c.emit(ops, k, .{ .unevaluated_properties = try c.schema(v) }),
                 // Read by the registry, or annotations.
                 .id, .schema, .anchor, .dynamic_anchor, .recursive_anchor, .vocabulary, .comment, .defs, .definitions => {},
                 .title, .description, .default, .deprecated, .read_only, .write_only, .examples => {},
@@ -336,7 +336,7 @@ const Compiler = struct {
 
     /// `additionalProperties`: its schema over the members neither
     /// `properties` names nor a `patternProperties` pattern matches.
-    fn additionalProperties(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value), patterned: ?[]const Program.PatternProperty, v: *const Value, scope: Scope, downgraded: *std.ArrayList(u32)) Error!void {
+    fn additionalProperties(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value), patterned: ?[]const Program.PatternProperty, v: *const Value, downgraded: *std.ArrayList(u32)) Error!void {
         const k: Keyword = .additional_properties;
         var names: []const []const u8 = &.{};
         if (present.get(.properties)) |p| names = try keys(c.arena, p);
@@ -346,22 +346,22 @@ const Compiler = struct {
         const regexes = try c.arena.alloc(*const spectra.Regex, list.len);
         for (list, regexes) |pp, *re| re.* = pp.pattern;
         c.keyword = k;
-        try c.emit(ops, k, .{ .additional_properties = .{ .node = try c.schema(v, scope), .names = names, .patterns = regexes } });
+        try c.emit(ops, k, .{ .additional_properties = .{ .node = try c.schema(v), .names = names, .patterns = regexes } });
     }
 
     /// `items`: from past `prefixItems` in 2020-12; a list or one schema in
     /// the drafts before it.
-    fn itemsKeyword(c: *Compiler, ops: *std.ArrayList(Program.Instruction), d: Dialect, present: *std.EnumArray(Keyword, ?*const Value), v: *const Value, scope: Scope) Error!void {
+    fn itemsKeyword(c: *Compiler, ops: *std.ArrayList(Program.Instruction), d: Dialect, present: *std.EnumArray(Keyword, ?*const Value), v: *const Value) Error!void {
         const k: Keyword = .items;
         switch (d) {
             .draft2020_12 => {
                 const from: u64 = if (present.get(.prefix_items)) |p| (try array(p)).len else 0;
-                try c.emit(ops, k, .{ .items = .{ .from = from, .node = try c.schema(v, scope) } });
+                try c.emit(ops, k, .{ .items = .{ .from = from, .node = try c.schema(v) } });
             },
             .draft7, .draft2019_09 => if (v.* == .array) {
-                try c.emit(ops, k, .{ .prefix_items = try c.schemaList(v, scope) });
+                try c.emit(ops, k, .{ .prefix_items = try c.schemaList(v) });
             } else {
-                try c.emit(ops, k, .{ .items = .{ .from = 0, .node = try c.schema(v, scope) } });
+                try c.emit(ops, k, .{ .items = .{ .from = 0, .node = try c.schema(v) } });
             },
         }
     }
@@ -387,50 +387,50 @@ const Compiler = struct {
 
     /// draft-07's `dependencies`: names required, or a schema applied, when
     /// a member is present.
-    fn dependencies(c: *Compiler, ops: *std.ArrayList(Program.Instruction), v: *const Value, scope: Scope) Error!void {
+    fn dependencies(c: *Compiler, ops: *std.ArrayList(Program.Instruction), v: *const Value) Error!void {
         const entries = try object(v);
         var required: std.ArrayList(Program.Dependency) = .empty;
         var schemas: std.ArrayList(Program.Property) = .empty;
         for (entries) |*e| switch (e.value) {
             .array => try required.append(c.arena, .{ .name = e.key, .required = try strings(c.arena, &e.value) }),
-            else => try schemas.append(c.arena, .{ .name = e.key, .node = try c.schema(&e.value, scope) }),
+            else => try schemas.append(c.arena, .{ .name = e.key, .node = try c.schema(&e.value) }),
         };
         if (required.items.len > 0) try c.emit(ops, .dependencies, .{ .dependent_required = required.items });
         if (schemas.items.len > 0) try c.emit(ops, .dependencies, .{ .dependent_schemas = schemas.items });
     }
 
     /// A subschema in a keyword's value.
-    fn schema(c: *Compiler, v: *const Value, around: Scope) Error!Node {
+    fn schema(c: *Compiler, v: *const Value) Error!Node {
         switch (v.*) {
             .object, .boolean => {},
             else => return error.Invalid,
         }
-        return c.nodeFor(v, around);
+        return c.nodeFor(v);
     }
 
-    fn schemaList(c: *Compiler, v: *const Value, around: Scope) Error![]const Node {
+    fn schemaList(c: *Compiler, v: *const Value) Error![]const Node {
         const items = try array(v);
         if (items.len == 0) return error.Invalid;
         const out = try c.arena.alloc(Node, items.len);
-        for (items, out) |*item, *o| o.* = try c.schema(item, around);
+        for (items, out) |*item, *o| o.* = try c.schema(item);
         return out;
     }
 
-    fn propertyList(c: *Compiler, v: *const Value, around: Scope) Error![]const Program.Property {
+    fn propertyList(c: *Compiler, v: *const Value) Error![]const Program.Property {
         const entries = try object(v);
         const out = try c.arena.alloc(Program.Property, entries.len);
-        for (entries, out) |*e, *o| o.* = .{ .name = e.key, .node = try c.schema(&e.value, around) };
+        for (entries, out) |*e, *o| o.* = .{ .name = e.key, .node = try c.schema(&e.value) };
         return out;
     }
 
     /// `patternProperties`' entries, each pattern compiled; null where one
     /// was downgraded, the keyword then an annotation.
-    fn patternList(c: *Compiler, v: *const Value, around: Scope, downgraded: *std.ArrayList(u32)) Error!?[]const Program.PatternProperty {
+    fn patternList(c: *Compiler, v: *const Value, downgraded: *std.ArrayList(u32)) Error!?[]const Program.PatternProperty {
         const entries = try object(v);
         const out = try c.arena.alloc(Program.PatternProperty, entries.len);
         for (entries, out) |*e, *o| {
             const re = try c.regex(e.key, .pattern_properties, downgraded) orelse return null;
-            o.* = .{ .source = e.key, .pattern = re, .node = try c.schema(&e.value, around) };
+            o.* = .{ .source = e.key, .pattern = re, .node = try c.schema(&e.value) };
         }
         return out;
     }
@@ -470,7 +470,7 @@ const Compiler = struct {
             .object, .boolean => {},
             else => return error.Invalid,
         }
-        return c.nodeFor(target.value, target.scope);
+        return c.nodeFor(target.value);
     }
 
     /// Compiles every schema a dynamic search could land on: each dynamic
@@ -481,13 +481,12 @@ const Compiler = struct {
         while (anchors.next()) |entry| {
             if (!entry.value_ptr.dynamic) continue;
             if (!c.dynamic_names.contains(entry.key_ptr.name)) continue;
-            const value = entry.value_ptr.value;
-            _ = try c.nodeFor(value, c.registry.targetOf(value).scope);
+            _ = try c.nodeFor(entry.value_ptr.value);
         }
         if (!c.recursive) return;
         var scopes = c.registry.scopes.iterator();
         while (scopes.next()) |entry| {
-            if (entry.value_ptr.recursive_anchor) _ = try c.nodeFor(entry.key_ptr.*, entry.value_ptr.*);
+            if (entry.value_ptr.recursive_anchor) _ = try c.nodeFor(entry.key_ptr.*);
         }
     }
 

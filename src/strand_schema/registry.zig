@@ -66,6 +66,10 @@ const Around = struct {
     /// JSON Pointer from there, as written.
     outer: ?*const Location.Place = null,
     path: []const u8 = "",
+    /// Only a reference's pointer reaches it, where its draft expects no
+    /// schema: it and those in it sit in the resource around them, and their
+    /// identifiers name nothing.
+    pointed: bool = false,
 };
 
 /// An anchor's name in the resource it is in: `base#name`, in its parts.
@@ -201,13 +205,16 @@ pub const Registry = struct {
         };
     }
 
-    /// The JSON Pointer `pointer` from `root`, its scope that of the last
-    /// subschema the walk passed through.
+    /// The value at the JSON Pointer `text` from `root`. A schema where none
+    /// is expected is read here, in the scope of the last subschema the walk
+    /// passed through.
     fn pointer(r: *Registry, root: *const Value, text: []const u8) Error!Target {
         var tokens = Location.tokens(text) catch return error.Invalid;
         const buffer = try r.arena.alloc(u8, text.len);
         var at = root;
         var scope = r.scopes.get(root).?; // a resource root was indexed
+        // Where the pointer from that subschema begins.
+        var from: usize = 0;
         while (tokens.next(buffer)) |token| {
             at = switch (at.*) {
                 .object => |members| for (members) |*m| {
@@ -220,9 +227,24 @@ pub const Registry = struct {
                 },
                 else => return error.UnresolvedReference,
             };
-            if (r.scopes.get(at)) |s| scope = s;
+            if (r.scopes.get(at)) |s| {
+                scope = s;
+                from = text.len - if (tokens.rest) |rest| rest.len + 1 else 0;
+            }
         }
-        return .{ .value = at, .scope = scope };
+        switch (at.*) {
+            .object, .boolean => {},
+            else => return .{ .value = at, .scope = scope },
+        }
+        if (from < text.len) try r.index(at, .{
+            .base = scope.base,
+            .dialect = scope.dialect,
+            .vocabularies = scope.vocabularies,
+            .outer = scope.place,
+            .path = try r.arena.dupe(u8, text[from..]),
+            .pointed = true,
+        }, false);
+        return r.targetOf(at);
     }
 
     /// The document at `address`: embedded, or the loader's.
@@ -243,6 +265,8 @@ pub const Registry = struct {
     /// it sits; `root` for a document's root, which its retrieval URI names
     /// too.
     fn index(r: *Registry, value: *const Value, around: Around, root: bool) Error!void {
+        // A pointer may reach a schema first, and then one it is in.
+        if (r.scopes.contains(value)) return;
         r.subschemas += 1;
         if (r.subschemas > r.limits.subschemas) return error.TooLarge;
         const place = try r.arena.create(Location.Place);
@@ -257,7 +281,7 @@ pub const Registry = struct {
                 return;
             },
         };
-        const id = member(members, "$id");
+        const id: ?*const Value = if (around.pointed) null else member(members, "$id");
         // In draft-07 `$ref` hides its siblings, `$id` among them.
         const hidden = around.dialect == .draft7 and member(members, "$ref") != null;
         const id_text: ?[]const u8 = if (id == null or hidden) null else switch (id.?.*) {
@@ -289,22 +313,23 @@ pub const Registry = struct {
                 if (fragment.len > 0) try r.putAnchor(scope.base, fragment, value, false);
             }
         }
-        if (scope.dialect != .draft7) {
+        if (scope.dialect != .draft7 and !around.pointed) {
             if (member(members, "$anchor")) |a| try r.putAnchor(scope.base, try anchorName(scope.dialect, a), value, false);
         }
-        if (scope.dialect == .draft2020_12) {
+        if (scope.dialect == .draft2020_12 and !around.pointed) {
             if (member(members, "$dynamicAnchor")) |a| try r.putAnchor(scope.base, try anchorName(scope.dialect, a), value, true);
         }
-        if (scope.dialect == .draft2019_09) {
+        if (scope.dialect == .draft2019_09 and !around.pointed) {
+            // It marks a resource, at its root.
             if (member(members, "$recursiveAnchor")) |a| switch (a.*) {
-                .boolean => |on| scope.recursive_anchor = on,
+                .boolean => |on| scope.recursive_anchor = on and place.outer == null,
                 else => return error.Invalid,
             };
         }
         try r.scopes.put(r.arena, value, scope);
         for (members) |*m| {
             const s = dialect.shape(scope.dialect, m.key) orelse continue;
-            const inner: Around = .{ .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .outer = place };
+            const inner: Around = .{ .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .outer = place, .pointed = around.pointed };
             switch (s) {
                 .one => try r.indexOne(&m.value, inner, &.{.{ .name = m.key }}),
                 .list => try r.indexList(&m.value, inner, m.key),
@@ -813,6 +838,11 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
                 }
                 if (e.anchor) |name| try testing.expect((try r.lookup(retrieval, name, d)).value == at.value);
             }
+            // Every schema counted against `Limits.subschemas`, and refused
+            // past it.
+            try expect.equal(g.schemas.items.len, r.subschemas);
+            var few: Registry = .init(a, testing.io, null, .{ .subschemas = g.schemas.items.len - 1 });
+            try expect.failure(error.TooLarge, few.add(retrieval, root, d));
             // An `$id` where no schema is identifies nothing; a pointer still
             // reaches it, in the base of the schema around it.
             for (g.opaque_ids.items) |o| {
@@ -820,11 +850,6 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
                 const at = try r.lookup(retrieval, try a.print("#{s}", .{o.pointer}), d);
                 try testing.expectEqualStrings(try a.print(host ++ "{s}", .{o.base}), at.scope.base);
             }
-            // Every schema counted against `Limits.subschemas`, and refused
-            // past it.
-            try expect.equal(g.schemas.items.len, r.subschemas);
-            var few: Registry = .init(a, testing.io, null, .{ .subschemas = g.schemas.items.len - 1 });
-            try expect.failure(error.TooLarge, few.add(retrieval, root, d));
         }
     }.one, .{ .cases = 3000, .seed = 0x5c4e });
 }

@@ -51,6 +51,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   location, not the whole of it, and a reference is resolved in one buffer. The base URIs its
   `$id`s resolve to, and the locations of downgraded keywords, are bounded by
   `Limits.schema_bytes`.
+- A schema a `$ref`'s pointer reaches where its draft expects none (`#/components/schemas/Id`)
+  has its own absolute location in errors and downgrades, and so have those in it. It counts
+  against `Limits.subschemas`, and an anchor in it is no target of `$recursiveRef` or
+  `$dynamicRef`, nor is a `$recursiveAnchor` on a schema that is no resource's root.
 
 ## [0.1.3] - 2026-12-22
 

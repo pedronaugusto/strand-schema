@@ -72,6 +72,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so. What it keeps of failures until then is charged to `Limits.state`.
 - `unevaluatedItems` and `unevaluatedProperties` take memory in proportion to the container, and
   charge `Limits.state` what they take.
+- `uniqueItems` takes time in proportion to the array, and stops comparing at the first equal
+  pair. `Limits.state` is charged 33 bytes for each place in its table, which is at most four
+  fifths full.
 
 ## [0.1.3] - 2026-12-22
 

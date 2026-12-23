@@ -375,15 +375,27 @@ pub const Location = struct {
     container: enum { none, object, array } = .none,
     /// Two items of the array are equal.
     duplicate: bool = false,
-    /// Each item's hash, and where it lies, for `uniqueItems`.
-    hashes: std.ArrayList(Hashed) = .empty,
+    /// Where each distinct item so far lies, by its hash, for `uniqueItems`:
+    /// under the next free one where another item had the same.
+    distinct: Distinct = .empty,
     /// Collecting: why its slots failed, and where the value is, once one did.
     failures: std.ArrayList(Failure) = .empty,
     where: ?[]const Pointer.Step = null,
     /// State charged for this location, given back when it closes.
     charged: usize = 0,
 
-    const Hashed = struct { hash: u128, start: usize, end: usize };
+    /// Keyed by hashes already, so the table takes a part of each.
+    const Distinct = std.HashMapUnmanaged(u128, struct { start: usize, end: usize }, struct {
+        pub fn hash(_: @This(), key: u128) u64 {
+            return @truncate(key);
+        }
+
+        pub fn eql(_: @This(), a: u128, b: u128) bool {
+            return a == b;
+        }
+    }, distinct_load);
+    /// How full the table gets, in hundredths.
+    const distinct_load = 80;
 
     /// Whether any slot compares the whole value.
     pub fn wantsEncoding(at: *const Location, p: *const Program) bool {
@@ -815,19 +827,38 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
     }
     if (e.collect) try e.instance.push(.{ .index = @intCast(i) });
     defer if (e.collect) e.instance.pop();
-    if (!at.unique) return child(e, at, inner, compound, roots.items, owners.items, i, null);
+    // One equal pair settles `uniqueItems`.
+    if (!at.unique or at.duplicate) return child(e, at, inner, compound, roots.items, owners.items, i, null);
     // `uniqueItems`: the item read whole once for its encoding and its keyed
-    // hash; equal hashes compare encodings, the earlier item read again.
+    // hash; an equal hash compares encodings, the earlier item read again.
     const held = try compound.hold();
     const encoding = try encodeHeld(e, inner, compound, held);
-    const hash = std.crypto.auth.siphash.SipHash128(1, 3).toInt(encoding, &e.hash_key);
-    for (at.hashes.items) |earlier| if (earlier.hash == hash and !at.duplicate) {
-        const other = try encodeHeld(e, inner, compound, .{ .start = earlier.start, .end = earlier.end });
-        if (std.mem.eql(u8, other, encoding)) at.duplicate = true;
-    };
-    try e.charge(at, @sizeOf(Location.Hashed));
-    try at.hashes.append(at.memory, .{ .hash = hash, .start = held.start, .end = held.end });
+    try reserveDistinct(e, at);
+    var key = std.crypto.auth.siphash.SipHash128(1, 3).toInt(encoding, &e.hash_key);
+    while (true) : (key +%= 1) {
+        const entry = at.distinct.getOrPutAssumeCapacity(key);
+        if (!entry.found_existing) {
+            entry.value_ptr.* = .{ .start = held.start, .end = held.end };
+            break;
+        }
+        const other = try encodeHeld(e, inner, compound, .{ .start = entry.value_ptr.start, .end = entry.value_ptr.end });
+        if (std.mem.eql(u8, other, encoding)) {
+            at.duplicate = true;
+            break;
+        }
+    }
     try child(e, at, inner, compound, roots.items, owners.items, i, .{ .start = held.start, .end = held.end, .encoding = encoding });
+}
+
+/// Room for one more distinct item: twice what there was, once that is full,
+/// charged to the state.
+fn reserveDistinct(e: *Evaluator, at: *Location) Error!void {
+    const capacity = at.distinct.capacity();
+    if (at.distinct.count() < capacity * Location.distinct_load / 100) return;
+    const grown = @max(8, capacity * 2);
+    // A key, where the item lies, and the table's own byte.
+    try e.charge(at, @as(usize, grown - capacity) * (@sizeOf(Location.Distinct.KV) + 1));
+    try at.distinct.ensureTotalCapacity(at.memory, grown * Location.distinct_load / 100);
 }
 
 /// A held value's canonical encoding, in `at`'s memory.

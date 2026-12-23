@@ -624,7 +624,7 @@ test "tracking which items were evaluated takes memory in proportion to the arra
     defer text.deinit(a);
     for (0..200_000) |i| try text.appendSlice(a, if (i == 0) "[1" else ",1");
     try text.append(a, ']');
-    // Two bits an item are 50 KB; copied for every 64th item, 150 MB.
+    // Two bits an item are 50 KB; copied for every 64th item, 78 MB.
     const room = try a.alloc(u8, 1 << 20);
     defer a.free(room);
     var fixed: std.heap.FixedBufferAllocator = .init(room);
@@ -637,8 +637,38 @@ test "tracking which items were evaluated takes memory in proportion to the arra
     try expect.failure(error.TooLarge, small.validate(testing.io, fixed.allocator(), strand.json, text.items, .{}));
 }
 
+test "uniqueItems takes time in proportion to the array" {
+    const shakedown = @import("shakedown");
+    const Distinct = struct {
+        schema: *const Schema,
+        text: std.ArrayList(u8) = .empty,
+
+        pub fn setUp(d: *@This(), gpa: std.mem.Allocator, n: usize) !void {
+            errdefer d.tearDown(gpa);
+            for (0..n) |i| try d.text.print(gpa, "{s}{d}", .{ if (i == 0) "[" else ",", i });
+            try d.text.append(gpa, ']');
+        }
+
+        pub fn run(d: *@This(), gpa: std.mem.Allocator) !void {
+            var state: std.heap.ArenaAllocator = .init(gpa);
+            defer state.deinit();
+            try testing.expect(try d.schema.validate(testing.io, state.allocator(), strand.json, d.text.items, .{}));
+        }
+
+        pub fn tearDown(d: *@This(), gpa: std.mem.Allocator) void {
+            d.text.deinit(gpa);
+            d.text = .empty;
+        }
+    };
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"uniqueItems\": true}", .{});
+    defer s.deinit();
+    var distinct: Distinct = .{ .schema = &s };
+    _ = try shakedown.expectGrowth(testing.allocator, testing.io, &distinct, .{ .n = 4096, .samples = 3 });
+}
+
 test "per-container state is charged to Limits.state, and past it the validation stops" {
-    var s = try compile(testing.allocator, testing.io, strand.json, "{\"uniqueItems\": true}", .{ .limits = .{ .state = .fromRaw(64) } });
+    // Room for a few items' hashes, and not for ten.
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"uniqueItems\": true}", .{ .limits = .{ .state = .fromRaw(300) } });
     defer s.deinit();
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
@@ -805,11 +835,12 @@ test "integers in binary count as read, so a validation of many is checked for c
 
 test "the digits of a power of two count as read, so a validation of many is checked for cancellation" {
     const shakedown = @import("shakedown");
-    // 300 numbers of 3914 digits, over a MiB together, in under 4 KiB of text.
+    // 300 numbers of 3914 digits or more, over a MiB together, in under 4 KiB of
+    // text, each its own.
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(testing.allocator);
     try text.appendSlice(testing.allocator, ".{ ");
-    for (0..300) |_| try text.appendSlice(testing.allocator, "0x1p13000, ");
+    for (0..300) |i| try text.print(testing.allocator, "0x1p{d}, ", .{13000 + i});
     try text.append(testing.allocator, '}');
     // Each streamed, and each read whole for its encoding alone.
     for ([_][]const u8{ "{\"items\": {\"type\": \"number\"}}", "{\"uniqueItems\": true}" }) |schema| {

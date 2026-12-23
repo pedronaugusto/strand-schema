@@ -55,6 +55,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has its own absolute location in errors and downgrades, and so have those in it. It counts
   against `Limits.subschemas`, and an anchor in it is no target of `$recursiveRef` or
   `$dynamicRef`, nor is a `$recursiveAnchor` on a schema that is no resource's root.
+- A document's own `$schema` decides whether its `$ref` hides its `$id`, as draft-07 has it, and
+  not the draft of `Options.dialect` or of the schema that refers to it.
 
 ## [0.1.3] - 2026-12-22
 

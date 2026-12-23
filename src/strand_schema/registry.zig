@@ -281,18 +281,18 @@ pub const Registry = struct {
                 return;
             },
         };
+        // `$schema` where a resource begins: a document's root, whose draft
+        // the rest of it is read in, or an `$id`.
+        const declared = member(members, "$schema");
+        if (root) if (declared) |s| try r.metaschema(&scope, s);
         const id: ?*const Value = if (around.pointed) null else member(members, "$id");
         // In draft-07 `$ref` hides its siblings, `$id` among them.
-        const hidden = around.dialect == .draft7 and member(members, "$ref") != null;
+        const hidden = scope.dialect == .draft7 and member(members, "$ref") != null;
         const id_text: ?[]const u8 = if (id == null or hidden) null else switch (id.?.*) {
             .string => |s| s,
             else => return error.Invalid,
         };
-        // `$schema` where a resource begins.
-        if (root or id_text != null) if (member(members, "$schema")) |s| switch (s.*) {
-            .string => |text| try r.metaschema(&scope, text),
-            else => return error.Invalid,
-        };
+        if (!root and id_text != null) if (declared) |s| try r.metaschema(&scope, s);
         if (root) try r.putResource(scope.base, value);
         if (id_text) |text| {
             if (scope.dialect == .draft7 and std.mem.startsWith(u8, text, "#")) {
@@ -344,7 +344,11 @@ pub const Registry = struct {
     /// Reads the meta-schema a resource's `$schema` names into `scope`: one
     /// of the three drafts, or a custom meta-schema, whose own `$schema`
     /// gives the dialect and whose `$vocabulary` the vocabularies.
-    fn metaschema(r: *Registry, scope: *Scope, text: []const u8) Error!void {
+    fn metaschema(r: *Registry, scope: *Scope, declared: *const Value) Error!void {
+        const text = switch (declared.*) {
+            .string => |s| s,
+            else => return error.Invalid,
+        };
         if (Dialect.fromUri(text)) |d| {
             scope.dialect = d;
             scope.vocabularies = dialect.defaults(d);
@@ -362,10 +366,10 @@ pub const Registry = struct {
         scope.dialect = meta_scope.dialect;
         scope.vocabularies = meta_scope.vocabularies;
         if (meta_scope.dialect == .draft7 or meta.value.* != .object) return;
-        const declared = member(meta.value.object, "$vocabulary") orelse return;
-        if (declared.* != .object) return error.Invalid;
+        const vocabularies = member(meta.value.object, "$vocabulary") orelse return;
+        if (vocabularies.* != .object) return error.Invalid;
         scope.vocabularies = .empty;
-        for (declared.object) |entry| {
+        for (vocabularies.object) |entry| {
             const required = switch (entry.value) {
                 .boolean => |b| b,
                 else => return error.Invalid,
@@ -588,6 +592,30 @@ test "draft-07: a fragment `$id` is an anchor, and `$ref` hides a sibling `$id`"
     var r2: Registry = .init(a, testing.io, null, .{});
     _ = try r2.add("http://example.com/x.json", try document(a, "{\"$anchor\": \"x\"}"), .draft7);
     try expect.failure(error.UnresolvedReference, r2.lookup("http://example.com/x.json", "#x", .draft7));
+}
+
+test "a document's own `$schema` decides whether its `$ref` hides its `$id`, whatever draft it is read in" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const later =
+        \\{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "http://e.com/s.json",
+        \\ "$ref": "http://e.com/s.json#/$defs/a", "$defs": {"a": {}}}
+    ;
+    var r: Registry = .init(a, testing.io, null, .{});
+    const t = try r.add(null, try document(a, later), .draft7);
+    try testing.expectEqualStrings("http://e.com/s.json", t.scope.base);
+    _ = try r.lookup(t.scope.base, "http://e.com/s.json#/$defs/a", .draft2020_12);
+    // Fetched for a draft-07 schema.
+    var table: TableLoader = .{ .documents = &.{.{ "http://e.com/other.json", later }} };
+    var fetching: Registry = .init(a, testing.io, &table.loader, .{});
+    try testing.expectEqualStrings("http://e.com/s.json", (try fetching.lookup(default_base, "http://e.com/other.json", .draft7)).scope.base);
+    // draft-07's hides it, where the draft it is read in would not.
+    var seven: Registry = .init(a, testing.io, null, .{});
+    const hidden = try seven.add(null, try document(a,
+        \\{"$schema": "http://json-schema.org/draft-07/schema#", "$id": "http://e.com/s.json", "$ref": "#/definitions/a", "definitions": {"a": {}}}
+    ), .draft2020_12);
+    try testing.expectEqualStrings(default_base, hidden.scope.base);
 }
 
 test "anchors: each draft's spelling, dynamic anchors, and no two schemas with one name" {

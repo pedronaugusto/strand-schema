@@ -21,8 +21,10 @@ errors: usize = 100,
 exponent: u32 = 4096,
 /// How deep an instance may nest.
 depth: usize = 128,
-/// The largest schema document compiled, and as much again of the digits its
-/// numbers have past their spelling (`0x1p4000`).
+/// The largest schema document compiled. It bounds as much again of what the
+/// schema holds past its documents (the digits numbers have past their
+/// spelling, `0x1p4000`, and the locations of downgraded keywords), and of the
+/// base URIs its `$id`s resolve to.
 schema_bytes: Bytes = .literal("4MiB"),
 /// Subschemas one compile makes.
 subschemas: usize = 64 * 1024,

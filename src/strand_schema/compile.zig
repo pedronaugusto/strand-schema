@@ -132,8 +132,9 @@ const Compiler = struct {
     keyword: ?Keyword = null,
     /// The node a cycle or a chain was found at.
     culprit: ?Node = null,
-    /// Bytes of digits past their spelling in the numbers compiled so far.
-    expanded: usize = 0,
+    /// Bytes the program holds past the documents' own: the digits its
+    /// numbers have past their spelling, and the locations of its downgrades.
+    held: usize = 0,
 
     fn run(c: *Compiler, root: *const Value, options: Options) Error!Program {
         const start = try c.registry.add(options.retrieval, root, options.dialect orelse .draft2020_12);
@@ -149,10 +150,8 @@ const Compiler = struct {
         try c.checkCycles();
         var dynamic: std.ArrayList(Program.DynamicAnchor) = .empty;
         var recursive: std.ArrayList(Program.RecursiveRoot) = .empty;
-        for (c.nodes.items, c.scopes.items, 0..) |*info, scope, i| {
+        for (c.nodes.items, c.scopes.items, 0..) |info, scope, i| {
             const n = c.nodeAt(i);
-            const pointer = if (c.registry.scopes.contains(info.source)) try c.registry.pointerOf(c.arena, info.source) else "";
-            info.location = try std.mem.concat(c.arena, u8, &.{ scope.base, "#", pointer });
             if (info.source.* != .object) continue;
             if (scope.dialect == .draft2020_12) if (member(info.source.object, "$dynamicAnchor")) |a| if (a.* == .string) {
                 try dynamic.append(c.arena, .{ .base = scope.base, .name = a.string, .node = n });
@@ -179,7 +178,7 @@ const Compiler = struct {
         if (c.nodes.items.len >= c.limits.subschemas) return error.TooLarge;
         const at = c.nodes.items.len;
         const scope = c.registry.scopes.get(value) orelse around;
-        try c.nodes.append(c.arena, .{ .verdict = .keywords, .source = value, .base = scope.base });
+        try c.nodes.append(c.arena, .{ .verdict = .keywords, .source = value, .base = scope.base, .place = scope.place });
         const n = c.nodeAt(at);
         try c.scopes.append(c.arena, scope);
         try c.memo.put(c.arena, value, n);
@@ -457,11 +456,10 @@ const Compiler = struct {
 
     /// Records keyword `k` of the schema being compiled as an annotation.
     fn downgrade(c: *Compiler, k: Keyword, construct: []const u8, downgraded: *std.ArrayList(u32)) Error!void {
-        const at = c.at.?;
-        const scope = c.registry.scopes.get(at);
-        const pointer = if (scope != null) try c.registry.pointerOf(c.arena, at) else "";
-        const base = if (scope) |s| s.base else "";
-        try c.downgrades.append(c.arena, .{ .location = try std.mem.concat(c.arena, u8, &.{ base, "#", pointer, "/", k.name() }), .construct = construct });
+        const at = c.memo.get(c.at.?).?.raw(); // what is being compiled is a node
+        const info = c.nodes.items[at];
+        try c.hold(info.place.absoluteLength(info.base, k.name()));
+        try c.downgrades.append(c.arena, .{ .location = try info.place.absolute(c.arena, info.base, k.name()), .construct = construct });
         try downgraded.append(c.arena, @intCast(c.downgrades.items.len - 1));
     }
 
@@ -482,9 +480,7 @@ const Compiler = struct {
         var anchors = c.registry.anchors.iterator();
         while (anchors.next()) |entry| {
             if (!entry.value_ptr.dynamic) continue;
-            const key = entry.key_ptr.*;
-            const name = key[(std.mem.findScalarLast(u8, key, '#') orelse continue) + 1 ..];
-            if (!c.dynamic_names.contains(name)) continue;
+            if (!c.dynamic_names.contains(entry.key_ptr.name)) continue;
             const value = entry.value_ptr.value;
             _ = try c.nodeFor(value, c.registry.targetOf(value).scope);
         }
@@ -595,8 +591,14 @@ const Compiler = struct {
     /// is written: the program holds them, and `Limits.schema_bytes` bounds
     /// them as it does the document.
     fn expand(c: *Compiler, v: *const Value) Error!void {
-        c.expanded +|= canonical.expansion(v.*, c.limits.exponent);
-        if (aegis.units.Bytes(usize).fromRaw(c.expanded).compare(c.limits.schema_bytes) == .gt) return error.TooLarge;
+        return c.hold(canonical.expansion(v.*, c.limits.exponent));
+    }
+
+    /// Counts `bytes` the program is to hold past the documents' own, before
+    /// they are written.
+    fn hold(c: *Compiler, bytes: usize) Error!void {
+        c.held +|= bytes;
+        if (aegis.units.Bytes(usize).fromRaw(c.held).compare(c.limits.schema_bytes) == .gt) return error.TooLarge;
     }
 
     /// A non-negative integer (`2.0` is one), saturating at `u64`'s largest.
@@ -638,9 +640,8 @@ const Compiler = struct {
             d.set(what, &.{c.registry.failed});
             return;
         }
-        const pointer = c.registry.pointerOf(c.arena, at) catch "";
-        const keyword_text: []const u8 = if (c.culprit == null) if (c.keyword) |k| k.name() else "" else "";
-        d.set(what, &.{ scope.base, "#", pointer, if (keyword_text.len > 0) "/" else "", keyword_text });
+        const keyword_name: ?[]const u8 = if (c.culprit == null) if (c.keyword) |k| k.name() else null else null;
+        d.set(what, &.{scope.place.absolute(c.arena, scope.base, keyword_name) catch scope.base});
     }
 };
 

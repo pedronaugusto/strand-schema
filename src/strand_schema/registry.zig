@@ -52,12 +52,9 @@ pub const Scope = struct {
     vocabularies: Vocabularies,
     /// `$recursiveAnchor: true` at a resource's root (2019-09).
     recursive_anchor: bool = false,
-    /// The schema it is in, null for a document's root.
-    parent: ?*const Value = null,
-    /// The JSON Pointer from `parent` to it, as written (`/properties/a~1b`).
-    path: []const u8 = "",
-    /// Whether a resource begins here: a document's root, or an `$id`.
-    resource: bool = false,
+    /// Its place in its resource, which begins at a document's root or an
+    /// `$id`.
+    place: *const Location.Place,
 };
 
 /// Where a subschema is being read from: the scope around it.
@@ -65,8 +62,30 @@ const Around = struct {
     base: []const u8,
     dialect: Dialect,
     vocabularies: Vocabularies,
-    parent: ?*const Value = null,
+    /// The place of the schema it is in, null for a document's root, and the
+    /// JSON Pointer from there, as written.
+    outer: ?*const Location.Place = null,
     path: []const u8 = "",
+};
+
+/// An anchor's name in the resource it is in: `base#name`, in its parts.
+pub const AnchorName = struct {
+    base: []const u8,
+    name: []const u8,
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: AnchorName) u64 {
+            var h: std.hash.Wyhash = .init(0);
+            h.update(key.base);
+            h.update("#");
+            h.update(key.name);
+            return h.final();
+        }
+
+        pub fn eql(_: Context, a: AnchorName, b: AnchorName) bool {
+            return std.mem.eql(u8, a.name, b.name) and std.mem.eql(u8, a.base, b.base);
+        }
+    };
 };
 
 pub const Anchor = struct {
@@ -89,12 +108,16 @@ pub const Registry = struct {
     limits: Limits,
     /// Each resource's root, by its absolute URI with no fragment.
     resources: std.StringHashMapUnmanaged(*const Value) = .empty,
-    /// `uri#name` for each `$anchor`, `$dynamicAnchor` and draft-07
-    /// fragment `$id`.
-    anchors: std.StringHashMapUnmanaged(Anchor) = .empty,
+    /// Each `$anchor`, `$dynamicAnchor` and draft-07 fragment `$id`, by its
+    /// resource and name.
+    anchors: std.HashMapUnmanaged(AnchorName, Anchor, AnchorName.Context, std.hash_map.default_max_load_percentage) = .empty,
     /// Each subschema read, where it sits.
     scopes: std.AutoHashMapUnmanaged(*const Value, Scope) = .empty,
     subschemas: usize = 0,
+    /// Bytes the base URIs take past the `$id`s they were resolved from.
+    resolved: usize = 0,
+    /// Where the last reference was resolved, for the next: none is kept.
+    spare: []u8 = &.{},
     /// The URI the last failed `add` or `lookup` was reading.
     failed: []const u8 = "",
     /// Meta-schemas being read for a `$schema` right now, one inside another.
@@ -119,17 +142,19 @@ pub const Registry = struct {
     /// yet read is read in `dialect` unless its `$schema` names another.
     pub fn lookup(r: *Registry, base: []const u8, reference: []const u8, d: Dialect) Error!Target {
         r.failed = reference;
-        const target = try r.resolve(base, reference);
+        const buffer = try r.takeSpare(base, reference);
+        defer r.spare = buffer;
+        const target = try resolve(base, reference, buffer);
         r.failed = target;
         const parts = splitFragment(target);
         const root = r.resources.get(parts.uri) orelse try r.fetch(parts.uri, d);
+        r.failed = target;
         const fragment = parts.fragment orelse "";
         if (fragment.len == 0) return r.targetOf(root);
         // The fragment is percent-encoded (uri.parse checked each escape).
         const decoded = wire.url.percentDecode(try r.arena.alloc(u8, fragment.len), fragment);
         if (decoded[0] == '/') return r.pointer(root, decoded);
-        const key = try std.mem.concat(r.arena, u8, &.{ parts.uri, "#", decoded });
-        const anchor = r.anchors.get(key) orelse return error.UnresolvedReference;
+        const anchor = r.anchors.get(.{ .base = parts.uri, .name = decoded }) orelse return error.UnresolvedReference;
         return r.targetOf(anchor.value);
     }
 
@@ -138,13 +163,14 @@ pub const Registry = struct {
     /// dynamic scope. Null for a pointer, or a plain anchor. The document it
     /// names is one already read.
     pub fn dynamicAnchorName(r: *Registry, base: []const u8, reference: []const u8) Error!?[]const u8 {
-        const parts = splitFragment(try r.resolve(base, reference));
+        const buffer = try r.takeSpare(base, reference);
+        defer r.spare = buffer;
+        const parts = splitFragment(try resolve(base, reference, buffer));
         const fragment = parts.fragment orelse return null;
         if (fragment.len == 0) return null;
         const decoded = wire.url.percentDecode(try r.arena.alloc(u8, fragment.len), fragment);
         if (decoded[0] == '/') return null;
-        const key = try std.mem.concat(r.arena, u8, &.{ parts.uri, "#", decoded });
-        const anchor = r.anchors.get(key) orelse return null;
+        const anchor = r.anchors.get(.{ .base = parts.uri, .name = decoded }) orelse return null;
         return if (anchor.dynamic) decoded else null;
     }
 
@@ -153,13 +179,22 @@ pub const Registry = struct {
         return .{ .value = value, .scope = r.scopes.get(value).? }; // every root and anchor was indexed
     }
 
-    /// `reference` resolved against `base` by RFC 3986 §5.2, on the arena.
-    fn resolve(r: *Registry, base: []const u8, reference: []const u8) Error![]const u8 {
-        const b = uri.parse(.init(base), .uri, .iri, null) catch return error.Invalid;
-        const ref = uri.parse(.init(reference), .reference, .iri, null) catch return error.Invalid;
+    /// A buffer to resolve `reference` against `base` in, the last one where
+    /// it is long enough. It is given back as `spare`; a lookup within
+    /// another takes one of its own.
+    fn takeSpare(r: *Registry, base: []const u8, reference: []const u8) error{OutOfMemory}![]u8 {
         // The target is the base's parts and the reference's, with at most
         // a '/' joining a merged path: the two lengths and that bound it.
-        const out = try r.arena.alloc(u8, base.len + reference.len + 1);
+        const room = base.len + reference.len + 1;
+        const last = r.spare;
+        r.spare = &.{};
+        return if (last.len >= room) last else r.arena.alloc(u8, @max(room, last.len *| 2));
+    }
+
+    /// `reference` resolved against `base` by RFC 3986 §5.2, in `out`.
+    fn resolve(base: []const u8, reference: []const u8, out: []u8) Error![]const u8 {
+        const b = uri.parse(.init(base), .uri, .iri, null) catch return error.Invalid;
+        const ref = uri.parse(.init(reference), .reference, .iri, null) catch return error.Invalid;
         return uri.resolve(b, ref, out) catch |err| switch (err) {
             error.NotAbsolute => error.Invalid,
             error.NoSpaceLeft => error.TooLarge,
@@ -200,7 +235,7 @@ pub const Registry = struct {
         const value = try r.arena.create(Value);
         value.* = strand.json.parseLeaky(Value, r.arena, bytes, .{}) catch |err|
             return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
-        try r.index(value, .{ .base = address, .dialect = d, .vocabularies = dialect.defaults(d) }, true);
+        try r.index(value, .{ .base = try r.arena.dupe(u8, address), .dialect = d, .vocabularies = dialect.defaults(d) }, true);
         return value;
     }
 
@@ -210,7 +245,9 @@ pub const Registry = struct {
     fn index(r: *Registry, value: *const Value, around: Around, root: bool) Error!void {
         r.subschemas += 1;
         if (r.subschemas > r.limits.subschemas) return error.TooLarge;
-        var scope: Scope = .{ .base = around.base, .dialect = around.dialect, .vocabularies = around.vocabularies, .parent = around.parent, .path = around.path, .resource = root };
+        const place = try r.arena.create(Location.Place);
+        place.* = .{ .outer = around.outer, .path = around.path };
+        var scope: Scope = .{ .base = around.base, .dialect = around.dialect, .vocabularies = around.vocabularies, .place = place };
         const members = switch (value.*) {
             .object => |m| m,
             else => {
@@ -238,12 +275,16 @@ pub const Registry = struct {
                 // A plain-name fragment: an anchor in the base it is in.
                 try r.putAnchor(scope.base, text[1..], value, false);
             } else {
-                const parts = splitFragment(try r.resolve(scope.base, text));
-                const fragment = parts.fragment orelse "";
+                const buffer = try r.takeSpare(scope.base, text);
+                defer r.spare = buffer;
+                const base = splitFragment(try resolve(scope.base, text, buffer)).uri;
+                const fragment = splitFragment(text).fragment orelse "";
                 // Only draft-07 lets an `$id` carry a fragment.
                 if (fragment.len > 0 and scope.dialect != .draft7) return error.Invalid;
-                scope.base = parts.uri;
-                scope.resource = true;
+                r.resolved +|= base.len -| text.len;
+                if (aegis.units.Bytes(usize).fromRaw(r.resolved).compare(r.limits.schema_bytes) == .gt) return error.TooLarge;
+                scope.base = try r.arena.dupe(u8, base);
+                place.* = .{};
                 try r.putResource(scope.base, value);
                 if (fragment.len > 0) try r.putAnchor(scope.base, fragment, value, false);
             }
@@ -263,7 +304,7 @@ pub const Registry = struct {
         try r.scopes.put(r.arena, value, scope);
         for (members) |*m| {
             const s = dialect.shape(scope.dialect, m.key) orelse continue;
-            const inner: Around = .{ .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .parent = value };
+            const inner: Around = .{ .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .outer = place };
             switch (s) {
                 .one => try r.indexOne(&m.value, inner, &.{.{ .name = m.key }}),
                 .list => try r.indexList(&m.value, inner, m.key),
@@ -310,22 +351,6 @@ pub const Registry = struct {
         }
     }
 
-    /// The JSON Pointer from the resource `value` is in to `value`, as an
-    /// absolute location writes it after its URI's `#`.
-    pub fn pointerOf(r: *const Registry, gpa: std.mem.Allocator, value: *const Value) error{OutOfMemory}![]const u8 {
-        var parts: std.ArrayList([]const u8) = .empty;
-        defer parts.deinit(gpa);
-        var at = value;
-        while (true) {
-            const scope = r.scopes.get(at).?; // only a value the registry read is asked about
-            if (scope.resource) break;
-            try parts.append(gpa, scope.path);
-            at = scope.parent orelse break;
-        }
-        std.mem.reverse([]const u8, parts.items);
-        return std.mem.concat(gpa, u8, parts.items);
-    }
-
     /// `value` if it is a schema (an object or a boolean), `steps` below
     /// the schema around it.
     fn indexOne(r: *Registry, value: *const Value, around: Around, steps: []const Location.Step) Error!void {
@@ -351,6 +376,7 @@ pub const Registry = struct {
         for (value.array, 0..) |*item, i| try r.indexOne(item, around, &.{ .{ .name = keyword }, .{ .index = i } });
     }
 
+    /// `value` is the resource at `key`, which is on the arena.
     fn putResource(r: *Registry, key: []const u8, value: *const Value) Error!void {
         const entry = try r.resources.getOrPut(r.arena, key);
         if (entry.found_existing) {
@@ -358,13 +384,11 @@ pub const Registry = struct {
             if (entry.value_ptr.* != value) return error.Invalid;
             return;
         }
-        entry.key_ptr.* = try r.arena.dupe(u8, key);
         entry.value_ptr.* = value;
     }
 
     fn putAnchor(r: *Registry, base: []const u8, name: []const u8, value: *const Value, dynamic: bool) Error!void {
-        const key = try std.mem.concat(r.arena, u8, &.{ base, "#", name });
-        const entry = try r.anchors.getOrPut(r.arena, key);
+        const entry = try r.anchors.getOrPut(r.arena, .{ .base = base, .name = name });
         if (entry.found_existing) {
             if (entry.value_ptr.value != value) return error.Invalid;
             entry.value_ptr.dynamic = entry.value_ptr.dynamic or dynamic;
@@ -458,7 +482,7 @@ test "every reference in the embedded meta-schemas resolves" {
     // 2019-09's meta-schemas mark their roots for `$recursiveRef`.
     try testing.expect(r.targetOf(r.resources.get("https://json-schema.org/draft/2019-09/schema").?).scope.recursive_anchor);
     // 2020-12's `#meta` is a dynamic anchor.
-    try testing.expect(r.anchors.get("https://json-schema.org/draft/2020-12/schema#meta").?.dynamic);
+    try testing.expect(r.anchors.get(.{ .base = "https://json-schema.org/draft/2020-12/schema", .name = "meta" }).?.dynamic);
 }
 
 test "`$id` sets the base its subschemas' references resolve against" {
@@ -549,7 +573,7 @@ test "anchors: each draft's spelling, dynamic anchors, and no two schemas with o
     const t = try r.add("http://example.com/d.json", try document(a,
         \\{"$defs": {"a": {"$dynamicAnchor": "node", "$anchor": "node"}, "b": {"$anchor": "_under"}}}
     ), .draft2020_12);
-    try testing.expect(r.anchors.get("http://example.com/d.json#node").?.dynamic);
+    try testing.expect(r.anchors.get(.{ .base = "http://example.com/d.json", .name = "node" }).?.dynamic);
     _ = try r.lookup(t.scope.base, "#_under", .draft2020_12);
     const bad = [_]struct { Dialect, []const u8 }{
         .{ .draft2020_12, "{\"$anchor\": \"1a\"}" },

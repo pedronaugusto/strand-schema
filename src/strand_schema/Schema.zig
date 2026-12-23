@@ -129,7 +129,8 @@ fn failures(s: *const Schema, e: *const evaluate.Evaluator, at: *const evaluate.
         // Every record was made and dropped before the one that decided: an
         // invalid instance still says it is.
         const one = try e.scratch.alloc(Record, 1);
-        one[0] = .{ .instance_location = "", .keyword_location = "", .absolute_keyword_location = s.program.node(s.program.root).location, .message = "the instance is invalid; the errors that say why went past Limits.errors" };
+        const root = s.program.node(s.program.root);
+        one[0] = .{ .instance_location = "", .keyword_location = "", .absolute_keyword_location = try root.place.absolute(e.scratch, root.base, null), .message = "the instance is invalid; the errors that say why went past Limits.errors" };
         return one;
     }
     const records = try e.scratch.alloc(Record, @min(indices.len, s.limits.errors));
@@ -171,6 +172,55 @@ test "a schema compiles from any format strand reads, and owns what it compiled"
     var d: Diagnostics = .{};
     try expect.failure(error.ReferenceCycle, compile(testing.allocator, testing.io, strand.json, "{\"$ref\": \"#\"}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("urn:strand:schema#", d.location());
+}
+
+test "compiling takes memory in proportion to the schema, however long the name or the base its subschemas share" {
+    const a = testing.allocator;
+    const room = try a.alloc(u8, 16 << 20);
+    defer a.free(room);
+    // 32 KiB shared by 1000 subschemas: written out for each, their locations or
+    // what their references resolve to would take 32 MiB.
+    for ([_][4][]const u8{
+        .{ "{\"properties\": {\"", "\": {\"allOf\": [", "{}", "]}}}" },
+        .{ "{\"$defs\": {\"a\": true}, \"$id\": \"http://e.com/", "\", \"prefixItems\": [", "{\"$ref\": \"#/$defs/a\"}", "]}" },
+    }) |case| {
+        errdefer std.debug.print("each {s}\n", .{case[2]});
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(a);
+        try text.appendSlice(a, case[0]);
+        try text.appendNTimes(a, 'n', 32 * 1024);
+        try text.appendSlice(a, case[1]);
+        for (0..1000) |i| {
+            if (i > 0) try text.append(a, ',');
+            try text.appendSlice(a, case[2]);
+        }
+        try text.appendSlice(a, case[3]);
+        var fixed: std.heap.FixedBufferAllocator = .init(room);
+        var s = try compile(fixed.allocator(), testing.io, strand.json, text.items, .{});
+        s.deinit();
+    }
+}
+
+test "the base URIs and the locations of downgraded keywords a schema holds are bounded by Limits.schema_bytes" {
+    const a = testing.allocator;
+    // 32 KiB shared by 200 subschemas, and held for each: 6.4 MiB of base URIs
+    // resolved from an `$id`, or of a downgraded `pattern`'s locations.
+    inline for (.{
+        .{ "{\"$id\": \"http://e.com/", "/\", \"$defs\": {", "\"$id\": \"i{d}\"", "}}" },
+        .{ "{\"properties\": {\"", "\": {\"properties\": {", "\"pattern\": \"(a{d})\\\\1\"", "}}}}" },
+    }) |case| {
+        errdefer std.debug.print("each {s}\n", .{case[2]});
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(a);
+        try text.appendSlice(a, case[0]);
+        try text.appendNTimes(a, 'n', 32 * 1024);
+        try text.appendSlice(a, case[1]);
+        for (0..200) |i| try text.print(a, "{s}\"d{d}\": {{" ++ case[2] ++ "}}", .{ if (i > 0) ", " else "", i, i });
+        try text.appendSlice(a, case[3]);
+        try expect.failure(error.TooLarge, compile(a, testing.io, strand.json, text.items, .{ .unsupported_pattern = .downgrade }));
+        var s = try compile(a, testing.io, strand.json, text.items, .{ .unsupported_pattern = .downgrade, .limits = .{ .schema_bytes = .literal("16MiB") } });
+        s.deinit();
+    }
 }
 
 test "a schema outlives the document it was compiled from" {

@@ -35,6 +35,46 @@ pub fn format(l: Location, w: *std.Io.Writer) std.Io.Writer.Error!void {
     }
 }
 
+/// Where a schema sits in its resource: its own steps of the JSON Pointer to
+/// it, on the schema it is in, so a subschema costs its steps and never the
+/// whole pointer.
+pub const Place = struct {
+    /// Where the schema it is in sits; null for a resource's root.
+    outer: ?*const Place = null,
+    /// The pointer from `outer` to it, as written (`/properties/a~1b`).
+    path: []const u8 = "",
+
+    /// The absolute location in the resource at `base` (`base#pointer`), and
+    /// `/keyword` after it where one is given, on `gpa`.
+    pub fn absolute(p: *const Place, gpa: std.mem.Allocator, base: []const u8, keyword: ?[]const u8) error{OutOfMemory}![]const u8 {
+        const out = try gpa.alloc(u8, p.absoluteLength(base, keyword));
+        @memcpy(out[0..base.len], base);
+        out[base.len] = '#';
+        // The steps are linked from the last to the first.
+        var end = out.len;
+        if (keyword) |k| {
+            end -= k.len;
+            @memcpy(out[end..], k);
+            end -= 1;
+            out[end] = '/';
+        }
+        var at: ?*const Place = p;
+        while (at) |place| : (at = place.outer) {
+            end -= place.path.len;
+            @memcpy(out[end..][0..place.path.len], place.path);
+        }
+        return out;
+    }
+
+    /// How long `absolute` writes it.
+    pub fn absoluteLength(p: *const Place, base: []const u8, keyword: ?[]const u8) usize {
+        var length = base.len + 1 + if (keyword) |k| k.len + 1 else 0;
+        var at: ?*const Place = p;
+        while (at) |place| : (at = place.outer) length += place.path.len;
+        return length;
+    }
+};
+
 /// A reference token, `~` written `~0` and `/` written `~1`.
 pub fn writeToken(w: *std.Io.Writer, token: []const u8) std.Io.Writer.Error!void {
     var start: usize = 0;
@@ -120,6 +160,22 @@ test "a location writes as RFC 6901's pointer, escapes and all" {
     w = .fixed(&buf);
     try l.format(&w);
     try testing.expectEqualStrings("/a~1b/0", w.buffered());
+}
+
+test "a schema's place writes as its absolute location, its keyword after it" {
+    const root: Place = .{};
+    const properties: Place = .{ .outer = &root, .path = "/properties/a~1b" };
+    const inner: Place = .{ .outer = &properties, .path = "/allOf/0" };
+    for ([_]struct { *const Place, ?[]const u8, []const u8 }{
+        .{ &root, null, "http://e.com/s#" },
+        .{ &root, "type", "http://e.com/s#/type" },
+        .{ &inner, null, "http://e.com/s#/properties/a~1b/allOf/0" },
+        .{ &inner, "$ref", "http://e.com/s#/properties/a~1b/allOf/0/$ref" },
+    }) |case| {
+        const text = try case[0].absolute(testing.allocator, "http://e.com/s", case[1]);
+        defer testing.allocator.free(text);
+        try testing.expectEqualStrings(case[2], text);
+    }
 }
 
 test "RFC 6901's examples read as their tokens" {

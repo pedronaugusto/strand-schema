@@ -207,10 +207,11 @@ pub const Evaluator = struct {
         e.instance.format(&instance.writer) catch return error.OutOfMemory;
         const name = if (keyword) |k| k.name() else "";
         const slash: []const u8 = if (keyword != null) "/" else "";
+        const info = e.program.node(s.node);
         try e.records.append(e.scratch, .{
             .instance_location = instance.written(),
             .keyword_location = try std.mem.concat(e.scratch, u8, &.{ s.path, slash, name }),
-            .absolute_keyword_location = try std.mem.concat(e.scratch, u8, &.{ e.program.node(s.node).location, slash, name }),
+            .absolute_keyword_location = try info.place.absolute(e.scratch, info.base, if (keyword) |k| k.name() else null),
             .message = why,
         });
         try s.errors.append(e.scratch, @intCast(e.records.items.len - 1));

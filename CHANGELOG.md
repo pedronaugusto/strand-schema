@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `Program.NodeInfo.location` is `place`: write `info.place.absolute(gpa, info.base, null)` for
+  the location. `registry.Scope` has the same `place` where it had `parent`, `path` and
+  `resource`, `Registry.anchors` is keyed by a `registry.AnchorName`, and `Registry.pointerOf`
+  is gone.
+
 ### Changed
 
 - **Breaking:** `Schema.compile` and `Schema.validate` take the document and the instance as
@@ -40,6 +47,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `error.Invalid`.
 - The integers of a CBOR or MessagePack instance count as read, so a long array of them is
   checked for cancellation once per MiB like any other.
+- Compiling takes memory in proportion to the schema: a subschema holds its own step of its
+  location, not the whole of it, and a reference is resolved in one buffer. The base URIs its
+  `$id`s resolve to, and the locations of downgraded keywords, are bounded by
+  `Limits.schema_bytes`.
 
 ## [0.1.3] - 2026-12-22
 

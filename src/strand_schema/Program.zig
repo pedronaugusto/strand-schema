@@ -8,6 +8,7 @@ const std = @import("std");
 const aegis = @import("aegis");
 const strand = @import("strand");
 const Decimal = @import("Decimal.zig");
+const Location = @import("Location.zig");
 const dialect = @import("dialect.zig");
 const spectra = @import("spectra");
 const formats = @import("formats.zig");
@@ -46,8 +47,8 @@ pub const NodeInfo = struct {
     count: u32 = 0,
     /// The schema it was compiled from, in the program's own documents.
     source: *const strand.json.Value,
-    /// Its absolute location: its resource's URI and the JSON Pointer to it.
-    location: []const u8 = "",
+    /// Where it sits in its resource: with `base`, its absolute location.
+    place: *const Location.Place,
     /// Its keywords compiled as annotations, as indexes into `downgrades`.
     downgraded: []const u32 = &.{},
     /// The base URI of the resource it is in: entering it adds the resource

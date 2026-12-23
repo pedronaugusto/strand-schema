@@ -23,13 +23,16 @@ pub const ValidateOptions = struct {
     /// to the verdict, up to `Limits.errors`. Null keeps no records, which is
     /// faster.
     errors: ?*[]const Record = null,
-    /// The keywords this validation passed that were compiled as annotations
-    /// (`unsupported_pattern = .downgrade`): what its verdict did not check.
+    /// The keywords left unchecked (`unsupported_pattern = .downgrade`) that
+    /// applied to a value of this instance, in the order `downgrades` has them.
+    /// Beside `true` they are what the verdict rests on: the list is empty where
+    /// the instance is valid whatever they say. `false` holds whatever they say,
+    /// and `errors` cannot tell their failures.
     downgraded: ?*[]const Downgrade = null,
 };
 
-/// The keywords compiled as annotations under `.downgrade`, with their
-/// locations and the construct spectra refused.
+/// The keywords left unchecked under `.downgrade`, with their locations and
+/// the construct spectra refused.
 pub fn downgrades(s: *const Schema) []const Downgrade {
     return s.program.downgrades;
 }
@@ -79,7 +82,8 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// too, within strand's own limit on what a parse allocates. `io` keys
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
-/// `false`; an error is a malformed instance, a limit, or memory.
+/// `false`; one whose validity rests on a keyword left unchecked is `true`, and
+/// `options.downgraded` names the keyword; an error is a malformed instance, a limit, or memory.
 ///
 /// `Format` is a strand format whose values can be read a second time, which
 /// `const`, `enum` and `uniqueItems` ask for: `strand.json`,
@@ -111,11 +115,12 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
     }
     const read: evaluate.Read = .{ .e = &e, .at = at };
     try Format.parseLeakySeeded(read, scratch, instance, parsing);
-    const valid = at.outcome(0);
+    const outcome = at.outcome(0);
+    const valid = outcome != .invalid;
     // Both lists are made before either is given, so running out of memory
     // for the second leaves the first empty too.
     const records: []const Record = if (options.errors != null and !valid) try s.failures(&e, at) else &.{};
-    const passed: []const Downgrade = if (options.downgraded != null) try s.downgradesOf(&e) else &.{};
+    const passed: []const Downgrade = if (options.downgraded != null and outcome != .valid) try s.downgradesOf(&e) else &.{};
     if (options.errors) |out| out.* = records;
     if (options.downgraded) |out| out.* = passed;
     return valid;
@@ -131,10 +136,14 @@ fn failures(s: *const Schema, e: *const evaluate.Evaluator, at: *const evaluate.
     return records;
 }
 
-/// The downgraded keywords the validation passed through, on its scratch.
+/// The keywords left unchecked that the validation passed, on its scratch.
 fn downgradesOf(s: *const Schema, e: *const evaluate.Evaluator) error{OutOfMemory}![]const Downgrade {
     const passed = try e.scratch.alloc(Downgrade, e.passed.count());
-    for (e.passed.keys(), passed) |d, *out| out.* = s.program.downgrades[d];
+    var n: usize = 0;
+    for (s.program.downgrades, 0..) |d, i| if (e.passed.contains(@intCast(i))) {
+        passed[n] = d;
+        n += 1;
+    };
     return passed;
 }
 
@@ -697,6 +706,87 @@ test "a pattern spectra cannot run in linear time: refused, or downgraded and na
     // Not through it: nothing to say.
     try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"b\": 1}", .{ .downgraded = &passed }));
     try expect.equal(0, passed.len);
+}
+
+test "a keyword left unchecked decides nothing: an instance is refused only where it is invalid whatever it says" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const unchecked = "\"^(a)\\\\1$\"";
+    const Want = evaluate.Outcome;
+    // `@` is a schema with the pattern alone, `#` the pattern.
+    const cases = [_]struct { []const u8, []const u8, Want }{
+        .{ "@", "\"x\"", .undecided },
+        .{ "@", "1", .valid },
+        .{ "{\"not\": @}", "\"x\"", .undecided },
+        .{ "{\"not\": @}", "1", .invalid },
+        .{ "{\"not\": {\"not\": @}}", "\"x\"", .undecided },
+        .{ "{\"allOf\": [@, {\"type\": \"string\"}]}", "\"x\"", .undecided },
+        .{ "{\"allOf\": [@, {\"type\": \"integer\"}]}", "\"x\"", .invalid },
+        .{ "{\"$ref\": \"#/$defs/p\", \"$defs\": {\"p\": @}}", "\"x\"", .undecided },
+        .{ "{\"anyOf\": [@, {\"type\": \"string\"}]}", "\"x\"", .valid },
+        .{ "{\"anyOf\": [@, {\"type\": \"integer\"}]}", "\"x\"", .undecided },
+        .{ "{\"oneOf\": [@, {\"type\": \"string\"}]}", "\"x\"", .undecided },
+        .{ "{\"oneOf\": [@, {\"type\": \"integer\"}]}", "\"x\"", .undecided },
+        .{ "{\"oneOf\": [@, {\"type\": \"string\"}, true]}", "\"x\"", .invalid },
+        .{ "{\"if\": @, \"then\": false}", "\"x\"", .undecided },
+        .{ "{\"if\": @, \"else\": false}", "\"x\"", .undecided },
+        .{ "{\"if\": @, \"then\": false, \"else\": {\"maxLength\": 0}}", "\"x\"", .invalid },
+        .{ "{\"if\": @, \"then\": true, \"else\": {\"maxLength\": 1}}", "\"x\"", .valid },
+        .{ "{\"if\": {\"type\": \"string\"}, \"then\": @}", "\"x\"", .undecided },
+        .{ "{\"if\": {\"type\": \"string\"}, \"else\": @}", "\"x\"", .valid },
+        .{ "{\"contains\": @}", "[\"x\"]", .undecided },
+        .{ "{\"contains\": @}", "[\"x\", 1]", .valid },
+        .{ "{\"contains\": @}", "[]", .invalid },
+        .{ "{\"contains\": @, \"minContains\": 2}", "[\"x\"]", .invalid },
+        .{ "{\"contains\": @, \"minContains\": 2}", "[\"x\", 1]", .undecided },
+        .{ "{\"contains\": @, \"maxContains\": 1}", "[\"x\", 1]", .undecided },
+        .{ "{\"contains\": @, \"maxContains\": 1}", "[\"x\", 1, 2]", .invalid },
+        .{ "{\"properties\": {\"a\": @}}", "{\"a\": \"x\"}", .undecided },
+        .{ "{\"properties\": {\"a\": @}}", "{\"b\": \"x\"}", .valid },
+        .{ "{\"propertyNames\": @}", "{\"x\": 1}", .undecided },
+        .{ "{\"propertyNames\": {\"not\": @}}", "{\"x\": 1}", .undecided },
+        .{ "{\"propertyNames\": @}", "{}", .valid },
+        .{ "{\"items\": @}", "[1, \"x\"]", .undecided },
+        .{ "{\"prefixItems\": [@]}", "[1, \"x\"]", .valid },
+        .{ "{\"dependentSchemas\": {\"a\": {\"properties\": {\"b\": @}}}}", "{\"a\": 1, \"b\": \"x\"}", .undecided },
+        .{ "{\"dependentSchemas\": {\"a\": {\"properties\": {\"b\": @}}}}", "{\"b\": \"x\"}", .valid },
+        .{ "{\"patternProperties\": {#: false}}", "{\"x\": 1}", .undecided },
+        .{ "{\"patternProperties\": {#: false}}", "{}", .valid },
+        .{ "{\"patternProperties\": {#: false}}", "1", .valid },
+        .{ "{\"not\": {\"patternProperties\": {#: false}}}", "{\"x\": 1}", .undecided },
+        .{ "{\"not\": {\"patternProperties\": {#: false}}}", "{}", .invalid },
+        .{ "{\"not\": {\"patternProperties\": {#: true}, \"additionalProperties\": false}}", "{\"x\": 1}", .undecided },
+        .{ "{\"not\": {\"patternProperties\": {#: true}, \"unevaluatedProperties\": false}}", "{\"x\": 1}", .undecided },
+        // What an undecided branch evaluated may have been evaluated.
+        .{ "{\"anyOf\": [true, {\"properties\": {\"a\": @}}], \"unevaluatedProperties\": false}", "{\"a\": \"x\"}", .undecided },
+        .{ "{\"anyOf\": [true, {\"properties\": {\"a\": @}}], \"unevaluatedProperties\": false}", "{\"a\": 1}", .valid },
+        .{ "{\"anyOf\": [true, {\"properties\": {\"a\": @}}], \"unevaluatedProperties\": false}", "{\"a\": \"x\", \"b\": 1}", .invalid },
+        .{ "{\"if\": {\"properties\": {\"a\": @}}, \"unevaluatedProperties\": false}", "{\"a\": \"x\"}", .undecided },
+        .{ "{\"unevaluatedProperties\": @}", "{\"a\": \"x\"}", .undecided },
+        .{ "{\"prefixItems\": [true], \"contains\": @, \"unevaluatedItems\": false}", "[1, \"x\"]", .undecided },
+        .{ "{\"prefixItems\": [true], \"contains\": {\"type\": \"integer\"}, \"unevaluatedItems\": @}", "[1, \"x\"]", .undecided },
+    };
+    for (cases) |case| {
+        const template, const instance, const want = case;
+        errdefer std.debug.print("schema {s}\ninstance {s}\n", .{ template, instance });
+        const patterned = try std.mem.replaceOwned(u8, a, template, "@", "{\"pattern\": " ++ unchecked ++ "}");
+        const text = try std.mem.replaceOwned(u8, a, patterned, "#:", unchecked ++ ":");
+        var s = try compile(testing.allocator, testing.io, strand.json, text, .{ .unsupported_pattern = .downgrade });
+        defer s.deinit();
+        var passed: []const Downgrade = &.{};
+        try expect.equal(want != .invalid, try s.validate(testing.io, a, strand.json, instance, .{ .downgraded = &passed }));
+        // A `true` that rests on the keyword names it, and one that does not
+        // names nothing.
+        if (want != .invalid) try expect.equal(want == .undecided, passed.len > 0);
+        // Asked for its errors, it says the same, and only an invalid instance
+        // has any.
+        var errors: []const Record = &.{};
+        var beside: []const Downgrade = &.{};
+        try expect.equal(want != .invalid, try s.validate(testing.io, a, strand.json, instance, .{ .errors = &errors, .downgraded = &beside }));
+        try expect.equal(want == .invalid, errors.len > 0);
+        try expect.equal(passed.len, beside.len);
+    }
 }
 
 test "a downgraded patternProperties leaves unevaluatedProperties no member to refuse" {

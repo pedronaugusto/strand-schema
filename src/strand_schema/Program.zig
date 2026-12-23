@@ -27,12 +27,12 @@ dynamic_anchors: []const DynamicAnchor = &.{},
 /// Each resource root marked `$recursiveAnchor: true` (2019-09).
 recursive_roots: []const RecursiveRoot = &.{},
 
-/// Keywords compiled as annotations because spectra cannot run their
-/// pattern in linear time (`unsupported_pattern = .downgrade`).
+/// Keywords left unchecked because spectra cannot run their pattern in
+/// linear time (`unsupported_pattern = .downgrade`).
 downgrades: []const Downgrade = &.{},
 
-/// A keyword compiled as an annotation: its absolute location, and the
-/// construct spectra named.
+/// A keyword left unchecked: its absolute location, and the construct
+/// spectra named.
 pub const Downgrade = struct { location: []const u8, construct: []const u8 };
 
 pub const DynamicAnchor = struct { base: []const u8, name: []const u8, node: Node };
@@ -49,8 +49,6 @@ pub const NodeInfo = struct {
     source: *const strand.json.Value,
     /// Where it sits in its resource: with `base`, its absolute location.
     place: *const Location.Place,
-    /// Its keywords compiled as annotations, as indexes into `downgrades`.
-    downgraded: []const u32 = &.{},
     /// The base URI of the resource it is in: entering it adds the resource
     /// to the dynamic scope a `$dynamicRef` searches.
     base: []const u8,
@@ -91,6 +89,9 @@ pub const Op = union(enum) {
     max_length: u64,
     /// An ECMAScript pattern, found anywhere in the string.
     pattern: *const spectra.Regex,
+    /// A `pattern` left unchecked, by its index in `downgrades`: whether a
+    /// string matches it is undecided.
+    unchecked_pattern: u32,
     /// A format asserted: by `Options.formats = .assert`, or a meta-schema
     /// turning on 2020-12's format-assertion vocabulary.
     format: formats.Kind,
@@ -113,10 +114,11 @@ pub const Op = union(enum) {
     required: []const []const u8,
     properties: []const Property,
     pattern_properties: []const PatternProperty,
-    /// A `patternProperties` compiled as an annotation: which members its
-    /// patterns match is not known, so each counts as evaluated, and
-    /// `unevaluatedProperties` refuses none on its account.
-    evaluates_every_member,
+    /// A `patternProperties` left unchecked, or an `additionalProperties`
+    /// beside one, by its index in `downgrades`: which members it applies to
+    /// is not known, so an object with any is undecided and each of them may
+    /// have been evaluated.
+    unchecked_members: u32,
     /// Every member neither `names` nor `patterns` (its siblings
     /// `properties` and `patternProperties`) matches.
     additional_properties: struct { node: Node, names: []const []const u8, patterns: []const *const spectra.Regex },
@@ -151,9 +153,9 @@ pub const Op = union(enum) {
             .minimum, .exclusive_minimum, .maximum, .exclusive_maximum, .min_length, .max_length => 1,
             .min_items, .max_items, .min_properties, .max_properties, .required, .dependent_required => 1,
             .@"const", .@"enum", .multiple_of => 2,
-            .format, .pattern => 3,
+            .format, .pattern, .unchecked_pattern => 3,
             .unique_items => 4,
-            .prefix_items, .items, .contains, .properties, .pattern_properties, .evaluates_every_member, .additional_properties, .property_names => 5,
+            .prefix_items, .items, .contains, .properties, .pattern_properties, .unchecked_members, .additional_properties, .property_names => 5,
             .ref, .dynamic_ref, .recursive_ref => 6,
             .all_of, .any_of, .one_of, .not, .conditional, .dependent_schemas => 7,
             .unevaluated_items, .unevaluated_properties => 9,

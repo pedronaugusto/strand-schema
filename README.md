@@ -23,8 +23,9 @@ refused when it is compiled, so validation always finishes. Formats are annotati
 unless `.formats = .assert`, and then each is a strict recognizer of its RFC's grammar;
 `idn-hostname` and `idn-email` check IDNA2008 validity as written, and a caller who wants
 UTS #46 mapping applies xenoglyph's `idna.toAscii` first. A pattern spectra cannot run
-in linear time is refused, or with `.unsupported_pattern = .downgrade` compiled as an
-annotation, and a validation's `.downgraded` names those it passed through. Every bound is
+in linear time is refused, or with `.unsupported_pattern = .downgrade` left unchecked: then
+`false` is given only for an instance invalid whatever the pattern would say, in `not` and
+`oneOf` too, and `.downgraded` names the keywords a `true` rests on. Every bound is
 a `strand_schema.Limits` field: frames, per container state, errors, exponent, depth,
 schema size, subschemas and reference chains.
 [examples/validate.zig](examples/validate.zig) checks a tool's result.

@@ -12,8 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the location. `registry.Scope` has the same `place` where it had `parent`, `path` and
   `resource`, `Registry.anchors` is keyed by a `registry.AnchorName`, and `Registry.pointerOf`
   is gone.
-- `Program.Op` has a new tag, `evaluates_every_member`: a `patternProperties` compiled as an
-  annotation. A switch over every tag names it too.
+- `Program.Op` has two new tags, `unchecked_pattern` and `unchecked_members`: a `pattern`, and a
+  `patternProperties` or the `additionalProperties` beside one, left unchecked under
+  `.unsupported_pattern = .downgrade`. A switch over every tag names them too. Each holds its
+  index in `Program.downgrades`, and `Program.NodeInfo.downgraded` is gone.
+- What a validation gives in `.downgraded` beside `true` is what the verdict rests on: the list is
+  empty where the instance is valid whatever the keywords left unchecked would say, as for a
+  `pattern` over a number, or in one branch of an `anyOf` with another that is valid.
 
 ### Changed
 
@@ -66,6 +71,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first, not the meta-schema.
 - A schema of many `$dynamicRef`s or `$recursiveRef`s, and many schemas they could land on, is
   checked for reference cycles in time and memory in proportion to it.
+- Under `.unsupported_pattern = .downgrade`, `false` is given only for an instance that is invalid
+  whatever the keywords left unchecked would say. One counted as valid wherever it stood, so a valid
+  instance was refused where that decides against it: under `not`, in `oneOf`, as an `if`, in
+  `contains` with `maxContains`. An instance whose validity rests on such a keyword is `true`, with
+  the keyword in `.downgraded`.
 - Under `.unsupported_pattern = .downgrade`, `unevaluatedProperties` refuses no member a
   downgraded `patternProperties` may match.
 - `Schema.validate` holds in its scratch what the values open at once need, their slots and the

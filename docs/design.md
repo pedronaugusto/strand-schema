@@ -72,9 +72,42 @@ ECMA-262 reading for `regex`, and grammars of strand's own for the rest.
 caller who wants UTS #46's mapping of user input first applies xenoglyph's
 `idna.toAscii`. `pattern` and `patternProperties` run on spectra's ECMAScript
 dialect; one spectra cannot run in linear time is refused, or under
-`unsupported_pattern = .downgrade` compiled as an annotation, and
-`ValidateOptions.downgraded` names those a validation passed through. A downgraded
-`patternProperties` may match any member, so neither `additionalProperties` beside it nor an
-`unevaluatedProperties` over it refuses one. A validation
-checks its `Io` for cancellation once per MiB of instance read.
+`unsupported_pattern = .downgrade` left unchecked, as "What is left unchecked" says. A
+validation checks its `Io` for cancellation once per MiB of instance read.
+
+## What is left unchecked
+
+A schema applied to a value is valid, invalid or undecided. Undecided comes from the
+keywords left unchecked alone, and from nothing else:
+
+- a downgraded `pattern` leaves a string undecided; any other value is valid;
+- a downgraded `patternProperties` leaves an object with a member undecided, and so does an
+  `additionalProperties` beside it, whose members depend on what its patterns match; an
+  object with no member, and any other value, is valid.
+
+Each keyword combines what is below it so that valid and invalid hold whatever the
+unchecked keywords would have said:
+
+| Keyword | Invalid | Undecided |
+|---|---|---|
+| a schema's keywords together, `allOf`, `$ref`, `$dynamicRef`, `$recursiveRef`, `properties`, `patternProperties`, `additionalProperties`, `propertyNames`, `prefixItems`, `items`, `additionalItems`, `dependentSchemas` and `dependencies` where the member is present | one of them is invalid | none is invalid, one is undecided |
+| `anyOf` | every branch is invalid | none is valid, one is undecided |
+| `oneOf` | two are valid, or every one is invalid | at most one is valid, one is undecided |
+| `not` | its schema is valid | its schema is undecided |
+| `if` valid, or invalid | the branch it chooses is invalid | that branch is undecided |
+| `if` undecided | `then` and `else` are both invalid | one of the two is not valid; a missing one is valid |
+| `contains` | the valid and undecided items together are fewer than `minContains`, or the valid ones alone more than `maxContains` | neither, and the valid items alone are fewer than `minContains`, or with the undecided more than `maxContains` |
+| `unevaluatedProperties`, `unevaluatedItems` | a member or item that nothing may have evaluated is invalid against its schema | none is, and one is invalid against its schema that something may have evaluated, or is left undecided by it |
+
+Everything else is valid or invalid. A member or item may have been evaluated where an
+undecided branch evaluated it, where a branch an undecided `if` may choose did, where an
+undecided item of `contains` is it, or where a downgraded `patternProperties` is beside
+it. Of a valid branch it was evaluated; of an invalid one, not.
+
+At the root undecided is `true`: `Schema.validate` gives `false` only for an instance that
+is invalid whatever the unchecked keywords say. `ValidateOptions.downgraded` then names
+the keywords left unchecked on the way, and is empty where the instance is valid whatever they
+say; beside `false` it names those whose failures the errors cannot tell. Two keywords
+with one pattern are undecided each on its own, so an instance may be undecided where
+reading them together would decide it.
 

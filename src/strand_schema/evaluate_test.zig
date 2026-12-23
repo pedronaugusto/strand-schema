@@ -55,6 +55,14 @@ fn typeIs(name: []const u8, v: Value) bool {
     };
 }
 
+/// A pattern spectra cannot run in linear time, as JSON writes it, and what it
+/// matches.
+const hard = "^(a?)b\\\\1$";
+
+fn hardMatches(text: []const u8) bool {
+    return std.mem.eql(u8, text, "b") or std.mem.eql(u8, text, "aba");
+}
+
 /// What a schema makes of a value: whether it is valid and, if so, which of
 /// an object's members (by name, a bit each for `a`, `b`, `c`) and an
 /// array's items (by position) its keywords and their passing in-place
@@ -103,9 +111,13 @@ fn walk(subschema: Value, instance: Value, root: Value) Walked {
             }
         } else true else if (std.mem.eql(u8, k, "additionalProperties")) instance != .object or for (instance.object) |im| {
             const named = if (get(members, "properties")) |props| get(props.object, im.key) != null else false;
-            if (named) continue;
+            if (named or (get(members, "patternProperties") != null and hardMatches(im.key))) continue;
             out.members |= bit(im.key);
             if (!walk(v, im.value, root).valid) break false;
+        } else true else if (std.mem.eql(u8, k, "pattern")) instance != .string or hardMatches(instance.string) else if (std.mem.eql(u8, k, "patternProperties")) instance != .object or for (instance.object) |im| {
+            if (!hardMatches(im.key)) continue;
+            out.members |= bit(im.key);
+            if (!walk(v.object[0].value, im.value, root).valid) break false;
         } else true else if (std.mem.eql(u8, k, "propertyNames")) instance != .object or for (instance.object) |im| {
             if (!walk(v, .{ .string = im.key }, root).valid) break false;
         } else true else if (std.mem.eql(u8, k, "minItems")) instance != .array or instance.array.len >= @as(usize, @intFromFloat(number(v))) else if (std.mem.eql(u8, k, "maxItems")) instance != .array or instance.array.len <= @as(usize, @intFromFloat(number(v))) else if (std.mem.eql(u8, k, "uniqueItems")) instance != .array or !v.boolean or for (instance.array, 0..) |x, i| {
@@ -186,7 +198,8 @@ fn take(out: *Walked, w: Walked) bool {
 
 /// A random schema, written as JSON: `defs` names the definitions a
 /// reference may name, each only those after it, so none applies itself.
-fn randomSchema(a: std.mem.Allocator, s: *shakedown.Source, out: *std.ArrayList(u8), depth: u32, defs: usize) !void {
+/// `patterns` gives it `pattern` and `patternProperties` too, each with `hard`.
+fn randomSchema(a: std.mem.Allocator, s: *shakedown.Source, out: *std.ArrayList(u8), depth: u32, defs: usize, patterns: bool) !void {
     const gen = shakedown.gen;
     if (depth > 2 or gen.intRange(s, u8, 0, 6) == 0) return out.appendSlice(a, if (gen.boolean(s)) "true" else "false");
     try out.append(a, '{');
@@ -196,10 +209,12 @@ fn randomSchema(a: std.mem.Allocator, s: *shakedown.Source, out: *std.ArrayList(
         "minLength",         "maxLength",        "required",              "properties",       "additionalProperties", "propertyNames",
         "maxProperties",     "prefixItems",      "items",                 "contains",         "minItems",             "allOf",
         "anyOf",             "oneOf",            "not",                   "if",               "$ref",                 "uniqueItems",
-        "dependentRequired", "dependentSchemas", "unevaluatedProperties", "unevaluatedItems",
+        "dependentRequired", "dependentSchemas", "unevaluatedProperties", "unevaluatedItems", "pattern",              "patternProperties",
     };
     for (keywords) |k| {
-        if (gen.intRange(s, u8, 0, 7) != 0) continue;
+        const hardly = std.mem.startsWith(u8, k, "pattern");
+        if (hardly and !patterns) continue;
+        if (gen.intRange(s, u8, 0, if (hardly) 2 else 7) != 0) continue;
         if (std.mem.eql(u8, k, "$ref") and defs == 0) continue;
         if (!first) try out.appendSlice(a, ", ");
         first = false;
@@ -222,6 +237,12 @@ fn randomSchema(a: std.mem.Allocator, s: *shakedown.Source, out: *std.ArrayList(
             try out.appendSlice(a, divisors[gen.intRange(s, usize, 0, divisors.len - 1)]);
         } else if (std.mem.eql(u8, k, "minLength") or std.mem.eql(u8, k, "maxLength") or std.mem.eql(u8, k, "maxProperties") or std.mem.eql(u8, k, "minItems")) {
             try out.print(a, "{d}", .{gen.intRange(s, u8, 0, 3)});
+        } else if (std.mem.eql(u8, k, "pattern")) {
+            try out.appendSlice(a, "\"" ++ hard ++ "\"");
+        } else if (std.mem.eql(u8, k, "patternProperties")) {
+            try out.appendSlice(a, "{\"" ++ hard ++ "\": ");
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
+            try out.append(a, '}');
         } else if (std.mem.eql(u8, k, "required")) {
             try out.print(a, "[\"{s}\"]", .{names[gen.intRange(s, usize, 0, names.len - 1)]});
         } else if (std.mem.eql(u8, k, "properties")) {
@@ -229,25 +250,25 @@ fn randomSchema(a: std.mem.Allocator, s: *shakedown.Source, out: *std.ArrayList(
             for (names, 0..) |name, i| {
                 if (i > 0) try out.appendSlice(a, ", ");
                 try out.print(a, "\"{s}\": ", .{name});
-                try randomSchema(a, s, out, depth + 1, defs);
+                try randomSchema(a, s, out, depth + 1, defs, patterns);
             }
             try out.append(a, '}');
         } else if (std.mem.eql(u8, k, "prefixItems") or std.mem.eql(u8, k, "allOf") or std.mem.eql(u8, k, "anyOf") or std.mem.eql(u8, k, "oneOf")) {
             try out.append(a, '[');
-            try randomSchema(a, s, out, depth + 1, defs);
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
             try out.appendSlice(a, ", ");
-            try randomSchema(a, s, out, depth + 1, defs);
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
             try out.append(a, ']');
         } else if (std.mem.eql(u8, k, "if")) {
-            try randomSchema(a, s, out, depth + 1, defs);
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
             try out.appendSlice(a, ", \"then\": ");
-            try randomSchema(a, s, out, depth + 1, defs);
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
             if (gen.boolean(s)) {
                 try out.appendSlice(a, ", \"else\": ");
-                try randomSchema(a, s, out, depth + 1, defs);
+                try randomSchema(a, s, out, depth + 1, defs, patterns);
             }
         } else if (std.mem.eql(u8, k, "contains")) {
-            try randomSchema(a, s, out, depth + 1, defs);
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
             if (gen.boolean(s)) try out.print(a, ", \"minContains\": {d}", .{gen.intRange(s, u8, 0, 2)});
             if (gen.boolean(s)) try out.print(a, ", \"maxContains\": {d}", .{gen.intRange(s, u8, 1, 3)});
         } else if (std.mem.eql(u8, k, "$ref")) {
@@ -258,13 +279,32 @@ fn randomSchema(a: std.mem.Allocator, s: *shakedown.Source, out: *std.ArrayList(
             try out.print(a, "{{\"{s}\": [\"{s}\"]}}", .{ names[gen.intRange(s, usize, 0, names.len - 1)], names[gen.intRange(s, usize, 0, names.len - 1)] });
         } else if (std.mem.eql(u8, k, "dependentSchemas")) {
             try out.print(a, "{{\"{s}\": ", .{names[gen.intRange(s, usize, 0, names.len - 1)]});
-            try randomSchema(a, s, out, depth + 1, defs);
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
             try out.append(a, '}');
         } else {
-            try randomSchema(a, s, out, depth + 1, defs);
+            try randomSchema(a, s, out, depth + 1, defs, patterns);
         }
     }
     try out.append(a, '}');
+}
+
+/// A random schema with up to two definitions, written as JSON.
+fn randomDocument(a: std.mem.Allocator, s: *shakedown.Source, patterns: bool) ![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    const defs = shakedown.gen.intRange(s, usize, 0, 2);
+    try text.appendSlice(a, "{\"$defs\": {");
+    for (0..defs) |i| {
+        if (i > 0) try text.appendSlice(a, ", ");
+        try text.print(a, "\"d{d}\": ", .{i});
+        // Each definition may name only those after it.
+        var body: std.ArrayList(u8) = .empty;
+        try randomSchema(a, s, &body, 1, 0, patterns);
+        try text.appendSlice(a, body.items);
+    }
+    try text.appendSlice(a, "}, \"allOf\": [");
+    try randomSchema(a, s, &text, 0, defs, patterns);
+    try text.appendSlice(a, "]}");
+    return text.items;
 }
 
 fn scalarNumber(a: std.mem.Allocator, s: *shakedown.Source, out: *std.ArrayList(u8)) !void {
@@ -325,28 +365,14 @@ fn resolves(v: Value, pointer: []const u8) bool {
 test "any schema and instance: streaming gives the verdict the specification's tree walk gives" {
     try shakedown.check(testing.allocator, {}, struct {
         fn one(_: void, case: *shakedown.Case) anyerror!void {
-            const gen = shakedown.gen;
             const s = case.source;
             var state: std.heap.ArenaAllocator = .init(testing.allocator);
             defer state.deinit();
             const a = state.allocator();
-            var text: std.ArrayList(u8) = .empty;
-            const defs = gen.intRange(s, usize, 0, 2);
-            try text.appendSlice(a, "{\"$defs\": {");
-            for (0..defs) |i| {
-                if (i > 0) try text.appendSlice(a, ", ");
-                try text.print(a, "\"d{d}\": ", .{i});
-                // Each definition may name only those after it.
-                var body: std.ArrayList(u8) = .empty;
-                try randomSchema(a, s, &body, 1, 0);
-                try text.appendSlice(a, body.items);
-            }
-            try text.appendSlice(a, "}, \"allOf\": [");
-            try randomSchema(a, s, &text, 0, defs);
-            try text.appendSlice(a, "]}");
-            var compiled = try Schema.compile(testing.allocator, testing.io, strand.json, text.items, .{});
+            const text = try randomDocument(a, s, false);
+            var compiled = try Schema.compile(testing.allocator, testing.io, strand.json, text, .{});
             defer compiled.deinit();
-            const root = try strand.json.parseLeaky(Value, a, text.items, .{});
+            const root = try strand.json.parseLeaky(Value, a, text, .{});
             for (0..8) |_| {
                 var data: std.ArrayList(u8) = .empty;
                 try randomInstance(a, s, &data, 0);
@@ -354,7 +380,7 @@ test "any schema and instance: streaming gives the verdict the specification's t
                 const expected = valid(root, value, root);
                 const got = try compiled.validate(testing.io, a, strand.json, data.items, .{});
                 expect.equal(expected, got) catch |err| {
-                    std.debug.print("schema {s}\ninstance {s}\n", .{ text.items, data.items });
+                    std.debug.print("schema {s}\ninstance {s}\n", .{ text, data.items });
                     return err;
                 };
                 // Asked for its errors, it gives the same verdict, and an
@@ -371,4 +397,33 @@ test "any schema and instance: streaming gives the verdict the specification's t
             }
         }
     }.one, .{ .cases = 3000, .seed = 0xe7a1 });
+}
+
+test "any schema with patterns left unchecked: false is the specification's false, and true is its true where none is named" {
+    try shakedown.check(testing.allocator, {}, struct {
+        fn one(_: void, case: *shakedown.Case) anyerror!void {
+            const s = case.source;
+            var state: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer state.deinit();
+            const a = state.allocator();
+            const text = try randomDocument(a, s, true);
+            var compiled = try Schema.compile(testing.allocator, testing.io, strand.json, text, .{ .unsupported_pattern = .downgrade });
+            defer compiled.deinit();
+            const root = try strand.json.parseLeaky(Value, a, text, .{});
+            for (0..8) |_| {
+                var data: std.ArrayList(u8) = .empty;
+                try randomInstance(a, s, &data, 0);
+                errdefer std.debug.print("schema {s}\ninstance {s}\n", .{ text, data.items });
+                const value = try strand.json.parseLeaky(Value, a, data.items, .{});
+                // What the patterns do match decides between the two verdicts.
+                const expected = valid(root, value, root);
+                var passed: []const Schema.Downgrade = &.{};
+                const got = try compiled.validate(testing.io, a, strand.json, data.items, .{ .downgraded = &passed });
+                if (!got or passed.len == 0) try expect.equal(expected, got);
+                var errors: []const Schema.Record = &.{};
+                try expect.equal(got, try compiled.validate(testing.io, a, strand.json, data.items, .{ .errors = &errors }));
+                try expect.equal(got, errors.len == 0);
+            }
+        }
+    }.one, .{ .cases = 3000, .seed = 0xe7a2 });
 }

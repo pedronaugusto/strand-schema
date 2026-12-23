@@ -6,7 +6,8 @@
 //! scalar is checked by every slot; a container's members and items are
 //! each read once, against the schemas its slots apply to them; and at the
 //! value's end each slot's outcome is settled from its checks and its
-//! children's, the deepest first. Memory is that of the values open at once:
+//! children's, the deepest first: valid, invalid, or undecided where it rests
+//! on a keyword left unchecked, by the rules docs/design.md states. Memory is that of the values open at once:
 //! each has a level of its own, given back and used again for the next value
 //! as deep. It is their slots, bounded by `Limits.frames`; per object a bit for
 //! each name its schemas mention; and, charged to `Limits.state`, two bits per
@@ -34,6 +35,11 @@ const spectra = @import("spectra");
 
 const Node = Program.Node;
 const Value = strand.json.Value;
+
+/// What a schema makes of a value. Valid and invalid hold whatever the
+/// keywords left unchecked (`Program.downgrades`) would have said; undecided
+/// depends on them.
+pub const Outcome = enum { invalid, undecided, valid };
 
 pub const Error = error{
     OutOfMemory,
@@ -134,7 +140,7 @@ pub const Evaluator = struct {
     next_check: usize = cancel_interval,
     /// Each pattern's search cache, made when it is first run.
     caches: std.AutoHashMapUnmanaged(*const spectra.Regex, spectra.Regex.Cache) = .empty,
-    /// The downgraded keywords the validation passed through, as indexes
+    /// The keywords left unchecked that applied to a value read, as indexes
     /// into `Program.downgrades`.
     passed: std.array_hash_map.Auto(u32, void) = .empty,
 
@@ -158,6 +164,7 @@ pub const Evaluator = struct {
     /// The slots for `roots` at `at`: each root and, below it, what it
     /// applies in place.
     pub fn open(e: *Evaluator, at: *Location, roots: []const Root) Error!void {
+        at.undecidable = e.program.downgrades.len > 0;
         for (roots) |root| try at.roots.append(at.memory, try e.expand(at, root.node, root.scope, root.path));
         for (at.slots.items) |slot| for (e.program.instructionsOf(slot.node)) |ins| switch (ins.op) {
             .unevaluated_items, .unevaluated_properties => at.tracking = true,
@@ -176,10 +183,9 @@ pub const Evaluator = struct {
         const info = e.program.node(n);
         // Entering a resource adds it to the dynamic scope.
         const scope: *const Scope = if (outer) |o| (if (std.mem.eql(u8, o.base, info.base)) o else try enter(at, info.base, o)) else try enter(at, info.base, null);
-        try at.slots.append(at.memory, .{ .node = n, .ok = info.verdict != .none, .links = @intCast(at.links.items.len), .scope = scope, .path = path });
+        try at.slots.append(at.memory, .{ .node = n, .outcome = if (info.verdict == .none) .invalid else .valid, .links = @intCast(at.links.items.len), .scope = scope, .path = path });
         // Counted once it exists, so `close` gives back exactly the slots there are.
         e.frames += 1;
-        for (info.downgraded) |d| try e.passed.put(e.scratch, d, {});
         if (info.verdict != .keywords) {
             if (info.verdict == .none) try e.fail(at, index, null, "the schema is false");
             return index;
@@ -242,7 +248,7 @@ pub const Evaluator = struct {
     /// keyword (null for the schema itself) and a message.
     fn fail(e: *Evaluator, at: *Location, index: u32, keyword: ?dialect.Keyword, why: []const u8) Error!void {
         const s = &at.slots.items[index];
-        s.ok = false;
+        s.outcome = .invalid;
         if (!e.collect or s.errors.items.len >= e.limits.errors) return;
         const instance = at.where orelse try e.keepSteps(at, e.instance.steps.constItems());
         at.where = instance;
@@ -372,6 +378,8 @@ pub const Location = struct {
     tracking: bool = false,
     /// How many members or items each slot has room for, where tracking.
     tracked: usize = 0,
+    /// The program leaves keywords unchecked, so a slot may be undecided.
+    undecidable: bool = false,
     /// Some slot reads `uniqueItems`.
     unique: bool = false,
     /// What the value read here is, where it is a container.
@@ -409,20 +417,23 @@ pub const Location = struct {
         return false;
     }
 
-    /// Whether the value at root `i` is valid, once settled.
-    pub fn outcome(at: *const Location, i: usize) bool {
-        return at.slots.items[at.roots.items[i]].ok;
+    /// What root `i` makes of the value, once settled.
+    pub fn outcome(at: *const Location, i: usize) Outcome {
+        return at.slots.items[at.roots.items[i]].outcome;
     }
 };
 
 pub const Slot = struct {
     node: Node,
-    /// Every check so far passed, before its children are combined.
-    ok: bool,
+    /// What its checks so far make of the value, before its children are
+    /// combined.
+    outcome: Outcome,
     /// Where its children's links begin in `Location.links`.
     links: u32 = 0,
-    /// `contains`' matches.
+    /// The items `contains`' schema finds valid, and those it leaves
+    /// undecided.
     contained: u64 = 0,
+    contained_undecided: u64 = 0,
     /// Members or items read.
     count: u64 = 0,
     /// For an object: the names its instructions mention (`required`'s,
@@ -432,15 +443,20 @@ pub const Slot = struct {
     seen: []bool = &.{},
     /// The resources entered on the way to it.
     scope: ?*const Scope = null,
-    /// Where tracked: which members or items it evaluated (its own, and
-    /// once settled its successful children's), and for its
-    /// `unevaluated*` which of them its subschema found valid.
+    /// Where tracked: which members or items it evaluated (its own, and once
+    /// settled its valid children's) or its `unevaluated*` finds valid, and
+    /// which of them it may have, by what is undecided.
     evaluated: std.bit_set.Dynamic = .{},
-    unevaluated_valid: std.bit_set.Dynamic = .{},
+    possible: std.bit_set.Dynamic = .{},
     /// Collecting: its keyword location, and why it failed, by index into
     /// `Location.failures`, at most `Limits.errors` of them.
     path: ?*const Path = null,
     errors: std.ArrayList(u32) = .empty,
+
+    /// One of its checks is undecided: so is it, unless another fails.
+    fn undecide(s: *Slot) void {
+        if (s.outcome == .valid) s.outcome = .undecided;
+    }
 
     fn present(s: *const Slot, name: []const u8) bool {
         for (s.names, s.seen) |n, seen| if (seen and std.mem.eql(u8, n, name)) return true;
@@ -624,8 +640,9 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
         number = Decimal.parse(value.number, digits, e.limits.exponent) catch |err| return unread(err);
     }
     try typeChecks(e, at, kind, number);
+    if (value == .string) try leaveUnchecked(e, at, .string);
     for (at.slots.items, 0..) |*s, si| {
-        if ((!s.ok and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
+        if ((s.outcome == .invalid and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
         for (e.program.instructionsOf(s.node)) |ins| {
             const pass = switch (ins.op) {
                 .minimum => |m| if (number) |n| n.order(m) != .lt else true,
@@ -648,6 +665,23 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
     }
 }
 
+/// Every slot whose schema holds a keyword left unchecked that applies to a
+/// string, or to an object's members, is undecided, and the keyword is one the
+/// validation passed: also in a slot that failed already, so that what is
+/// passed does not depend on whether the errors are asked for.
+fn leaveUnchecked(e: *Evaluator, at: *Location, value: enum { string, members }) Error!void {
+    if (!at.undecidable) return;
+    for (at.slots.items) |*s| for (e.program.instructionsOf(s.node)) |ins| {
+        const index = switch (ins.op) {
+            .unchecked_pattern => |d| if (value == .string) d else continue,
+            .unchecked_members => |d| if (value == .members) d else continue,
+            else => continue,
+        };
+        try e.passed.put(e.scratch, index, {});
+        s.undecide();
+    };
+}
+
 /// A string instance's length in code points. strand hands over text only as UTF-8 (each
 /// format's decoder or its core checks it), so a string that is not cannot reach here.
 fn codePoints(s: []const u8) u64 {
@@ -657,7 +691,7 @@ fn codePoints(s: []const u8) u64 {
 /// `type`, `const` and `enum`, in every slot.
 fn typeChecks(e: *Evaluator, at: *Location, kind: Kind, number: ?Decimal) Error!void {
     for (at.slots.items, 0..) |*s, si| {
-        if ((!s.ok and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
+        if ((s.outcome == .invalid and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
         for (e.program.instructionsOf(s.node)) |ins| {
             const pass = switch (ins.op) {
                 .type => |types| typeMatches(types, kind, number),
@@ -736,7 +770,7 @@ fn track(e: *Evaluator, at: *Location, index: u64) Error!void {
     try e.charge(at, at.slots.items.len * ((room - at.tracked) / 4));
     for (at.slots.items) |*s| {
         try s.evaluated.resize(at.memory, room, false);
-        try s.unevaluated_valid.resize(at.memory, room, false);
+        try s.possible.resize(at.memory, room, false);
     }
     at.tracked = room;
 }
@@ -762,7 +796,7 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
                 try roots.append(inner.memory, .{ .node = entry.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, .{ .name = entry.source }) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
-            .evaluates_every_member => if (at.tracking) s.evaluated.set(@intCast(index)),
+            .unchecked_members => if (at.tracking) s.possible.set(@intCast(index)),
             .additional_properties => |ap| {
                 var named = for (ap.names) |name| {
                     if (std.mem.eql(u8, name, key)) break true;
@@ -780,8 +814,10 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
                 try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, .none) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .unevaluated });
             },
-            .property_names => |n| if (!try nameValid(e, n, s.scope, key)) {
-                try e.fail(at, slot, ins.keyword, message(ins.op));
+            .property_names => |n| switch (try nameOutcome(e, n, s.scope, key)) {
+                .valid => {},
+                .undecided => s.undecide(),
+                .invalid => try e.fail(at, slot, ins.keyword, message(ins.op)),
             },
             else => {},
         };
@@ -791,8 +827,8 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
     try child(e, at, inner, compound, roots.items, owners.items, index, null);
 }
 
-/// Whether `key`, as a string instance, is valid against `n`.
-fn nameValid(e: *Evaluator, n: Node, scope: ?*const Scope, key: []const u8) Error!bool {
+/// What `n` makes of `key`, as a string instance.
+fn nameOutcome(e: *Evaluator, n: Node, scope: ?*const Scope, key: []const u8) Error!Outcome {
     const at = try e.begin();
     defer e.close(at);
     try e.open(at, &.{.{ .node = n, .scope = scope }});
@@ -924,28 +960,45 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, root
     }
     const j: usize = @intCast(index);
     for (owners, 0..) |owner, k| {
-        const valid = inner.outcome(k);
+        const outcome = inner.outcome(k);
         const s = &at.slots.items[owner.slot];
         switch (owner.kind) {
             .all => {
-                if (!valid) {
-                    s.ok = false;
-                    if (e.collect) try e.take(at, s, inner, k);
+                switch (outcome) {
+                    .valid => {},
+                    .undecided => s.undecide(),
+                    .invalid => {
+                        s.outcome = .invalid;
+                        if (e.collect) try e.take(at, s, inner, k);
+                    },
                 }
                 if (at.tracking) s.evaluated.set(j);
             },
-            .contains => if (valid) {
-                s.contained += 1;
-                if (at.tracking and owner.evaluates) s.evaluated.set(j);
+            .contains => switch (outcome) {
+                .valid => {
+                    s.contained += 1;
+                    if (at.tracking and owner.evaluates) s.evaluated.set(j);
+                },
+                .undecided => {
+                    s.contained_undecided += 1;
+                    if (at.tracking and owner.evaluates) s.possible.set(j);
+                },
+                .invalid => {},
             },
-            .unevaluated => if (valid) s.unevaluated_valid.set(j),
+            // Evaluated or valid, `unevaluated*` has nothing against it.
+            .unevaluated => switch (outcome) {
+                .valid => s.evaluated.set(j),
+                .undecided => s.possible.set(j),
+                .invalid => {},
+            },
         }
     }
 }
 
 fn finishObject(e: *Evaluator, at: *Location) Error!void {
+    if (at.slots.items.len > 0 and at.slots.items[0].count > 0) try leaveUnchecked(e, at, .members);
     for (at.slots.items, 0..) |*s, si| {
-        if ((!s.ok and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
+        if ((s.outcome == .invalid and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
         for (e.program.instructionsOf(s.node)) |ins| {
             const pass = switch (ins.op) {
                 .required => |list| for (list) |name| {
@@ -972,12 +1025,16 @@ fn finishObject(e: *Evaluator, at: *Location) Error!void {
 
 fn finishArray(e: *Evaluator, at: *Location) Error!void {
     for (at.slots.items, 0..) |*s, si| {
-        if ((!s.ok and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
+        if ((s.outcome == .invalid and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
         for (e.program.instructionsOf(s.node)) |ins| {
             const pass = switch (ins.op) {
                 .min_items => |m| s.count >= m,
                 .max_items => |m| s.count <= m,
-                .contains => |ct| s.contained >= ct.min and (ct.max == null or s.contained <= ct.max.?),
+                .contains => |ct| pass: {
+                    const most = s.contained + s.contained_undecided;
+                    if (s.contained < ct.min or (ct.max != null and most > ct.max.?)) s.undecide();
+                    break :pass most >= ct.min and (ct.max == null or s.contained <= ct.max.?);
+                },
                 .unique_items => !at.duplicate,
                 else => true,
             };
@@ -993,9 +1050,10 @@ fn finishArray(e: *Evaluator, at: *Location) Error!void {
 /// Each slot's outcome from its own checks and its children's, the deepest
 /// first: a slot's children were made after it. Where tracked, a slot's
 /// evaluated members or items take in those of each child whose outcome
-/// keeps its annotations (a passing reference, `allOf`, `anyOf` or `oneOf`
+/// keeps its annotations (a valid reference, `allOf`, `anyOf` or `oneOf`
 /// branch, `if` and the branch it chose, a present `dependentSchemas`; never
-/// `not`), and then its `unevaluated*` judges the rest.
+/// `not`), those of an undecided one are possible, and then its
+/// `unevaluated*` judges the rest.
 fn settle(e: *Evaluator, at: *Location) Error!void {
     var i = at.slots.items.len;
     while (i > 0) {
@@ -1006,21 +1064,28 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
         var link = s.links;
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
             .ref, .dynamic_ref, .recursive_ref => {
-                if (!keep(at, s, link)) try adopt(e, at, index, link);
+                try require(e, at, index, link);
                 link += 1;
             },
             .all_of => |nodes| for (nodes) |_| {
-                if (!keep(at, s, link)) try adopt(e, at, index, link);
+                try require(e, at, index, link);
                 link += 1;
             },
             .any_of => |nodes| {
                 const first = link;
-                var any = false;
+                var valid: usize = 0;
+                var undecided: usize = 0;
                 for (nodes) |_| {
-                    any = keep(at, s, link) or any;
+                    switch (keep(at, s, link)) {
+                        .valid => valid += 1,
+                        .undecided => undecided += 1,
+                        .invalid => {},
+                    }
                     link += 1;
                 }
-                if (!any) {
+                if (valid == 0 and undecided > 0) {
+                    s.undecide();
+                } else if (valid == 0) {
                     try e.fail(at, index, ins.keyword, message(ins.op));
                     for (first..link) |l| try adopt(e, at, index, @intCast(l));
                 }
@@ -1028,40 +1093,56 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
             .one_of => |nodes| {
                 const first = link;
                 var valid: usize = 0;
+                var undecided: usize = 0;
                 for (nodes) |_| {
-                    if (keep(at, s, link)) valid += 1;
+                    switch (keep(at, s, link)) {
+                        .valid => valid += 1,
+                        .undecided => undecided += 1,
+                        .invalid => {},
+                    }
                     link += 1;
                 }
-                if (valid != 1) {
+                if (valid <= 1 and undecided > 0) {
+                    s.undecide();
+                } else if (valid != 1) {
                     try e.fail(at, index, ins.keyword, message(ins.op));
                     if (valid == 0) for (first..link) |l| try adopt(e, at, index, @intCast(l));
                 }
             },
             .not => {
-                if (at.slots.items[at.links.items[link]].ok) try e.fail(at, index, ins.keyword, message(ins.op));
+                switch (at.slots.items[at.links.items[link]].outcome) {
+                    .valid => try e.fail(at, index, ins.keyword, message(ins.op)),
+                    .undecided => s.undecide(),
+                    .invalid => {},
+                }
                 link += 1;
             },
             .conditional => |c| {
                 const condition = keep(at, s, link);
                 link += 1;
-                if (c.then != null) {
-                    if (condition and !keep(at, s, link)) try adopt(e, at, index, link);
-                    link += 1;
-                }
-                if (c.@"else" != null) {
-                    if (!condition and !keep(at, s, link)) try adopt(e, at, index, link);
-                    link += 1;
+                const then: ?u32 = if (c.then != null) link else null;
+                if (then != null) link += 1;
+                const otherwise: ?u32 = if (c.@"else" != null) link else null;
+                if (otherwise != null) link += 1;
+                switch (condition) {
+                    .valid => if (then) |l| try require(e, at, index, l),
+                    .invalid => if (otherwise) |l| try require(e, at, index, l),
+                    .undecided => try either(e, at, index, then, otherwise),
                 }
             },
             .dependent_schemas => |deps| for (deps) |dep| {
                 // Applies only where its member is present.
-                if (s.present(dep.name) and !keep(at, s, link)) try adopt(e, at, index, link);
+                if (s.present(dep.name)) try require(e, at, index, link);
                 link += 1;
             },
             // Each over its own kind of container only.
             .unevaluated_items, .unevaluated_properties => if (at.tracking and at.container == (if (ins.op == .unevaluated_items) @as(@TypeOf(at.container), .array) else .object)) {
                 const count: usize = @intCast(s.count);
-                for (0..count) |j| if (!s.evaluated.isSet(j) and !s.unevaluated_valid.isSet(j)) {
+                for (0..count) |j| if (!s.evaluated.isSet(j)) {
+                    if (s.possible.isSet(j)) {
+                        s.undecide();
+                        continue;
+                    }
                     try e.fail(at, index, ins.keyword, message(ins.op));
                     break;
                 };
@@ -1076,7 +1157,7 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
 /// child's failures become the slot's.
 fn adopt(e: *Evaluator, at: *Location, index: u32, link: u32) Error!void {
     const s = &at.slots.items[index];
-    s.ok = false;
+    s.outcome = .invalid;
     if (!e.collect) return;
     const theirs = at.slots.items[at.links.items[link]].errors.items;
     const kept = theirs[0..@min(theirs.len, e.limits.errors - s.errors.items.len)];
@@ -1084,10 +1165,48 @@ fn adopt(e: *Evaluator, at: *Location, index: u32, link: u32) Error!void {
     try s.errors.appendSlice(at.memory, kept);
 }
 
-/// Whether the child at `link` passed; if so, where tracked, its evaluated
-/// members or items become the slot's too.
-fn keep(at: *Location, s: *Slot, link: u32) bool {
+/// The slot at `index` is valid only with its child at `link`.
+fn require(e: *Evaluator, at: *Location, index: u32, link: u32) Error!void {
+    const s = &at.slots.items[index];
+    switch (keep(at, s, link)) {
+        .valid => {},
+        .undecided => s.undecide(),
+        .invalid => try adopt(e, at, index, link),
+    }
+}
+
+/// The slot at `index` is valid only with its child at `then` or the one at
+/// `otherwise`, whichever an undecided `if` would choose; where there is none,
+/// that choice is valid.
+fn either(e: *Evaluator, at: *Location, index: u32, then: ?u32, otherwise: ?u32) Error!void {
+    const s = &at.slots.items[index];
+    const chosen: Outcome = if (then) |l| allow(at, s, l) else .valid;
+    const other: Outcome = if (otherwise) |l| allow(at, s, l) else .valid;
+    if (chosen == .invalid and other == .invalid) {
+        try adopt(e, at, index, then.?); // a missing one is valid
+        try adopt(e, at, index, otherwise.?);
+    } else if (chosen != .valid or other != .valid) s.undecide();
+}
+
+/// The outcome of the child at `link`. Where tracked, what it evaluated, the
+/// slot evaluated too if the child is valid, and may have if it is undecided.
+fn keep(at: *Location, s: *Slot, link: u32) Outcome {
     const c = &at.slots.items[at.links.items[link]];
-    if (c.ok and at.tracking) s.evaluated.setUnion(c.evaluated);
-    return c.ok;
+    if (c.outcome != .valid) return allow(at, s, link);
+    if (at.tracking) {
+        s.evaluated.setUnion(c.evaluated);
+        if (at.undecidable) s.possible.setUnion(c.possible);
+    }
+    return .valid;
+}
+
+/// The outcome of the child at `link`, which may not apply. Where tracked,
+/// what it evaluated the slot may have, unless the child is invalid.
+fn allow(at: *Location, s: *Slot, link: u32) Outcome {
+    const c = &at.slots.items[at.links.items[link]];
+    if (at.tracking and c.outcome != .invalid) {
+        s.possible.setUnion(c.evaluated);
+        s.possible.setUnion(c.possible);
+    }
+    return c.outcome;
 }

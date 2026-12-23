@@ -43,11 +43,10 @@ pub const Options = struct {
     formats: enum { annotate, assert } = .annotate,
     /// A `pattern` or `patternProperties` spectra cannot run in linear time
     /// (a backreference, a lookbehind, a nested lookaround): refused with
-    /// `UnsupportedPattern`, or compiled as an annotation and listed in
-    /// `Program.downgrades`, and a validation names those it passed through.
-    /// Beside a downgraded `patternProperties` every member counts as one it
-    /// may match: `additionalProperties` and `unevaluatedProperties` refuse none.
-    /// Never run slowly.
+    /// `UnsupportedPattern`, or left unchecked and listed in
+    /// `Program.downgrades`. A validation is then `false` only for an instance
+    /// that is invalid whatever they say, in `not`, `oneOf`, `if` and
+    /// `contains` too, and names those its `true` rests on. Never run slowly.
     unsupported_pattern: enum { refuse, downgrade } = .refuse,
 };
 
@@ -113,7 +112,7 @@ const Compiler = struct {
     registry: *Registry,
     limits: Limits,
     options: Options,
-    /// Keywords compiled as annotations, for `Program.downgrades`.
+    /// Keywords left unchecked, for `Program.downgrades`.
     downgrades: std.ArrayList(Program.Downgrade) = .empty,
     /// The construct spectra refused, for a diagnostic.
     refused: []const u8 = "",
@@ -215,14 +214,12 @@ const Compiler = struct {
             present.set(k, &m.value);
         }
         var ops: std.ArrayList(Program.Instruction) = .empty;
-        var downgraded: std.ArrayList(u32) = .empty;
-        try c.keywords(&present, scope, &ops, &downgraded);
+        try c.keywords(&present, scope, &ops);
         std.sort.insertion(Program.Instruction, ops.items, {}, cheaper);
         // Compiling the keywords made nodes, which may have moved the list.
         const done = &c.nodes.items[n.raw()];
         done.first = @intCast(c.instructions.items.len);
         done.count = @intCast(ops.items.len);
-        done.downgraded = downgraded.items;
         try c.instructions.appendSlice(c.arena, ops.items);
     }
 
@@ -236,14 +233,14 @@ const Compiler = struct {
 
     /// The instructions of a schema's keywords, `present` holding each one's
     /// value.
-    fn keywords(c: *Compiler, present: *std.EnumArray(Keyword, ?*const Value), scope: Scope, ops: *std.ArrayList(Program.Instruction), downgraded: *std.ArrayList(u32)) Error!void {
+    fn keywords(c: *Compiler, present: *std.EnumArray(Keyword, ?*const Value), scope: Scope, ops: *std.ArrayList(Program.Instruction)) Error!void {
         const d = scope.dialect;
         // `patternProperties`' entries, read once for it and for
-        // `additionalProperties`: null where a pattern was downgraded.
-        var patterned: ?[]const Program.PatternProperty = &.{};
+        // `additionalProperties`.
+        var patterned: Patterned = .{ .entries = &.{} };
         if (present.get(.pattern_properties)) |p| {
             c.keyword = .pattern_properties;
-            patterned = try c.patternList(p, downgraded);
+            patterned = try c.patternList(p);
         }
         var it = present.iterator();
         while (it.next()) |entry| {
@@ -270,7 +267,10 @@ const Compiler = struct {
                 },
                 .min_length => try c.emit(ops, k, .{ .min_length = try c.count(v) }),
                 .max_length => try c.emit(ops, k, .{ .max_length = try c.count(v) }),
-                .pattern => if (try c.regex(try string(v), k, downgraded)) |re| try c.emit(ops, k, .{ .pattern = re }),
+                .pattern => try c.emit(ops, k, switch (try c.regex(try string(v), k)) {
+                    .run => |re| .{ .pattern = re },
+                    .unchecked => |index| .{ .unchecked_pattern = index },
+                }),
                 .format => {
                     const name = try string(v);
                     const asserted = c.options.formats == .assert or scope.vocabularies.contains(.format_assertion);
@@ -284,8 +284,11 @@ const Compiler = struct {
                 .max_properties => try c.emit(ops, k, .{ .max_properties = try c.count(v) }),
                 .required => try c.emit(ops, k, .{ .required = try strings(c.arena, v) }),
                 .properties => try c.emit(ops, k, .{ .properties = try c.propertyList(v) }),
-                .pattern_properties => try c.emit(ops, k, if (patterned) |list| .{ .pattern_properties = list } else .evaluates_every_member),
-                .additional_properties => try c.additionalProperties(ops, present, patterned, v, downgraded),
+                .pattern_properties => try c.emit(ops, k, switch (patterned) {
+                    .entries => |list| .{ .pattern_properties = list },
+                    .unchecked => |index| .{ .unchecked_members = index },
+                }),
+                .additional_properties => try c.additionalProperties(ops, present, patterned, v),
                 .property_names => try c.emit(ops, k, .{ .property_names = try c.schema(v) }),
                 .dependent_required => {
                     const entries = try object(v);
@@ -338,13 +341,16 @@ const Compiler = struct {
 
     /// `additionalProperties`: its schema over the members neither
     /// `properties` names nor a `patternProperties` pattern matches.
-    fn additionalProperties(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value), patterned: ?[]const Program.PatternProperty, v: *const Value, downgraded: *std.ArrayList(u32)) Error!void {
+    fn additionalProperties(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value), patterned: Patterned, v: *const Value) Error!void {
         const k: Keyword = .additional_properties;
         var names: []const []const u8 = &.{};
         if (present.get(.properties)) |p| names = try keys(c.arena, p);
         // Which members it leaves alone depends on every pattern: with one
-        // downgraded, it is an annotation too.
-        const list = patterned orelse return c.downgrade(k, "patternProperties", downgraded);
+        // left unchecked, so is it.
+        const list = switch (patterned) {
+            .entries => |list| list,
+            .unchecked => return c.emit(ops, k, .{ .unchecked_members = try c.downgrade(k, "patternProperties") }),
+        };
         const regexes = try c.arena.alloc(*const spectra.Regex, list.len);
         for (list, regexes) |pp, *re| re.* = pp.pattern;
         c.keyword = k;
@@ -425,21 +431,32 @@ const Compiler = struct {
         return out;
     }
 
-    /// `patternProperties`' entries, each pattern compiled; null where one
-    /// was downgraded, the keyword then an annotation.
-    fn patternList(c: *Compiler, v: *const Value, downgraded: *std.ArrayList(u32)) Error!?[]const Program.PatternProperty {
+    /// `patternProperties`' entries, or its index in `Program.downgrades`
+    /// where one of its patterns leaves it unchecked.
+    const Patterned = union(enum) { entries: []const Program.PatternProperty, unchecked: u32 };
+
+    /// A pattern compiled, or the index of its keyword in
+    /// `Program.downgrades`.
+    const Matcher = union(enum) { run: *const spectra.Regex, unchecked: u32 };
+
+    /// `patternProperties`' entries, each pattern compiled.
+    fn patternList(c: *Compiler, v: *const Value) Error!Patterned {
         const entries = try object(v);
         const out = try c.arena.alloc(Program.PatternProperty, entries.len);
         for (entries, out) |*e, *o| {
-            const re = try c.regex(e.key, .pattern_properties, downgraded) orelse return null;
+            const re = switch (try c.regex(e.key, .pattern_properties)) {
+                .run => |re| re,
+                .unchecked => |index| return .{ .unchecked = index },
+            };
             o.* = .{ .source = e.key, .pattern = re, .node = try c.schema(&e.value) };
         }
-        return out;
+        return .{ .entries = out };
     }
 
-    /// `pattern` compiled by spectra in ECMAScript's dialect; null where
-    /// spectra cannot run it in linear time and the option downgrades it.
-    fn regex(c: *Compiler, pattern: []const u8, k: Keyword, downgraded: *std.ArrayList(u32)) Error!?*const spectra.Regex {
+    /// `pattern` compiled by spectra in ECMAScript's dialect, or keyword `k`
+    /// left unchecked where spectra cannot run it in linear time and the
+    /// option downgrades it.
+    fn regex(c: *Compiler, pattern: []const u8, k: Keyword) Error!Matcher {
         var diagnostics: spectra.Regex.Diagnostics = .{};
         const re = try c.arena.create(spectra.Regex);
         re.* = spectra.Regex.compile(c.arena, pattern, .{ .syntax = .{ .dialect = .ecmascript }, .diagnostics = &diagnostics }) catch |err| switch (err) {
@@ -449,20 +466,20 @@ const Compiler = struct {
             error.Unsupported => {
                 c.refused = @tagName(diagnostics.reason);
                 if (c.options.unsupported_pattern == .refuse) return error.UnsupportedPattern;
-                try c.downgrade(k, c.refused, downgraded);
-                return null;
+                return .{ .unchecked = try c.downgrade(k, c.refused) };
             },
         };
-        return re;
+        return .{ .run = re };
     }
 
-    /// Records keyword `k` of the schema being compiled as an annotation.
-    fn downgrade(c: *Compiler, k: Keyword, construct: []const u8, downgraded: *std.ArrayList(u32)) Error!void {
+    /// Records keyword `k` of the schema being compiled as left unchecked: its
+    /// index in `Program.downgrades`.
+    fn downgrade(c: *Compiler, k: Keyword, construct: []const u8) Error!u32 {
         const at = c.memo.get(c.at.?).?.raw(); // what is being compiled is a node
         const info = c.nodes.items[at];
         try c.hold(info.place.absoluteLength(info.base, k.name()));
         try c.downgrades.append(c.arena, .{ .location = try info.place.absolute(c.arena, info.base, k.name()), .construct = construct });
-        try downgraded.append(c.arena, @intCast(c.downgrades.items.len - 1));
+        return @intCast(c.downgrades.items.len - 1);
     }
 
     /// The node a reference names, resolved against `scope`'s base.

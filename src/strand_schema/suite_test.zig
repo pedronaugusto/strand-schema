@@ -7,8 +7,8 @@
 //! may fail to compile (a `ReferenceCycle` among them would be the compiler
 //! refusing a schema the suite calls valid). A pattern spectra cannot run
 //! in linear time is refused under `.refuse` only where `unrunnable` names
-//! the case, and under `.downgrade` its validations say they passed a
-//! downgraded keyword. `optional/` runs too; the optional cases strand does
+//! the case, and under `.downgrade` its verdicts are the suite's but where a
+//! `true` names what it left unchecked. `optional/` runs too; the optional cases strand does
 //! not pass are named in `skipped` with their reasons. The suite is fetched by
 //! the build, for the tests alone.
 const std = @import("std");
@@ -299,9 +299,9 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                     var scratch: std.heap.ArenaAllocator = .init(gpa);
                     defer scratch.deinit();
                     var passed: []const Schema.Downgrade = &.{};
-                    _ = try schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{ .downgraded = &passed });
-                    if (passed.len == 0) {
-                        std.debug.print("{s} {s} \"{s}\": a downgraded pattern's validation did not say so\n", .{ @tagName(d), file.name, description });
+                    const valid = try schema.validate(std.testing.io, scratch.allocator(), strand.json, instance, .{ .downgraded = &passed });
+                    if (valid != member(t.object, "valid").?.boolean and (!valid or passed.len == 0)) {
+                        std.debug.print("{s} {s} \"{s}\": a verdict that is wrong names no pattern left unchecked\n", .{ @tagName(d), file.name, description });
                         tally.failed += 1;
                     }
                 }

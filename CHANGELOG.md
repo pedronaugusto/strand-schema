@@ -67,6 +67,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   downgraded `patternProperties` may match.
 - `Schema.validate` holds in its scratch what the values open at once need, their slots and the
   state `Limits.state` bounds, and uses it again for the values after them.
+- A failure in a branch that passes (`anyOf`, `if`, `contains`, `not`) takes nothing from the
+  `Limits.errors` a validation gives, so an invalid instance always says which keywords made it
+  so. What it keeps of failures until then is charged to `Limits.state`.
 
 ## [0.1.3] - 2026-12-22
 

@@ -122,18 +122,10 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
 /// The records of why the instance read at `at` is invalid, up to
 /// `Limits.errors`, on the validation's scratch.
 fn failures(s: *const Schema, e: *const evaluate.Evaluator, at: *const evaluate.Location) error{OutOfMemory}![]const Record {
-    if (s.limits.errors == 0) return &.{};
     const indices = at.slots.items[at.roots.items[0]].errors.items;
-    if (indices.len == 0) {
-        // Every record was made and dropped before the one that decided: an
-        // invalid instance still says it is.
-        const one = try e.scratch.alloc(Record, 1);
-        const root = s.program.node(s.program.root);
-        one[0] = .{ .instance_location = "", .keyword_location = "", .absolute_keyword_location = try root.place.absolute(e.scratch, root.base, null), .message = "the instance is invalid; the errors that say why went past Limits.errors" };
-        return one;
-    }
-    const records = try e.scratch.alloc(Record, @min(indices.len, s.limits.errors));
-    for (records, indices[0..records.len]) |*r, i| r.* = e.records.items[i];
+    aegis.assert.invariant(indices.len > 0 or s.limits.errors == 0, "a slot that failed keeps why");
+    const records = try e.scratch.alloc(Record, indices.len);
+    for (indices, records) |i, *r| r.* = try e.record(at.failures.items[i]);
     return records;
 }
 
@@ -502,6 +494,64 @@ test "the errors say where an instance failed: the instance location, the keywor
     // A valid instance has none.
     try testing.expect(try s.validate(testing.io, state.allocator(), strand.json, "{\"a\": 2, \"c\": 1}", .{ .errors = &errors }));
     try expect.equal(0, errors.len);
+}
+
+test "a failure in a branch that passes takes nothing from the errors given, nor writes its locations" {
+    const a = testing.allocator;
+    var state: std.heap.ArenaAllocator = .init(a);
+    defer state.deinit();
+    var s = try compile(a, testing.io, strand.json, "{\"items\": {\"anyOf\": [{\"type\": \"string\"}, {\"type\": \"integer\"}]}}", .{});
+    defer s.deinit();
+    // The string branch fails for each of the 800 integers.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    try text.append(a, '[');
+    for (0..800) |_| try text.appendSlice(a, "1, ");
+    try text.appendSlice(a, "true]");
+    var errors: []const Record = &.{};
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, text.items, .{ .errors = &errors }));
+    try expect.equal(3, errors.len);
+    for ([_][]const u8{ "/items/anyOf", "/items/anyOf/0/type", "/items/anyOf/1/type" }, errors) |keyword, record| {
+        try testing.expectEqualStrings("/800", record.instance_location);
+        try testing.expectEqualStrings(keyword, record.keyword_location);
+    }
+    // 1000 failing branches under a name of 32 KiB, which `not` makes pass:
+    // three locations of each written out would take 96 MiB.
+    text.clearRetainingCapacity();
+    try text.appendSlice(a, "{\"properties\": {\"");
+    try text.appendNTimes(a, 'n', 32 * 1024);
+    try text.appendSlice(a, "\": {\"not\": {\"anyOf\": [false");
+    for (1..1000) |_| try text.appendSlice(a, ", false");
+    try text.appendSlice(a, "]}}}}");
+    var named = try compile(a, testing.io, strand.json, text.items, .{});
+    defer named.deinit();
+    text.clearRetainingCapacity();
+    try text.appendSlice(a, "{\"");
+    try text.appendNTimes(a, 'n', 32 * 1024);
+    try text.appendSlice(a, "\": 1}");
+    const room = try a.alloc(u8, 4 << 20);
+    defer a.free(room);
+    var fixed: std.heap.FixedBufferAllocator = .init(room);
+    try testing.expect(try named.validate(testing.io, fixed.allocator(), strand.json, text.items, .{ .errors = &errors }));
+    try expect.equal(0, errors.len);
+}
+
+test "an instance with more failures than Limits.errors gives the first of them, each with its locations" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"items\": {\"properties\": {\"a/b\": {\"type\": \"string\"}}, \"required\": [\"c\"]}}", .{ .limits = .{ .errors = 3 } });
+    defer s.deinit();
+    var errors: []const Record = &.{};
+    try testing.expect(!try s.validate(testing.io, state.allocator(), strand.json, "[{\"c\": 1}, {\"a/b\": 1}, {\"a/b\": 1}]", .{ .errors = &errors }));
+    try expect.equal(3, errors.len);
+    for ([_][2][]const u8{
+        .{ "/1/a~1b", "/items/properties/a~1b/type" },
+        .{ "/1", "/items/required" },
+        .{ "/2/a~1b", "/items/properties/a~1b/type" },
+    }, errors) |want, record| {
+        try testing.expectEqualStrings(want[0], record.instance_location);
+        try testing.expectEqualStrings(want[1], record.keyword_location);
+    }
 }
 
 test "a schema only a pointer reaches sits where it is, and its identifiers name nothing" {

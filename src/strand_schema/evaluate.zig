@@ -9,14 +9,15 @@
 //! children's, the deepest first. Memory is that of the values open at once:
 //! each has a level of its own, given back and used again for the next value
 //! as deep. It is their slots, bounded by `Limits.frames`; per object a bit for
-//! each name its schemas mention; and, charged to `Limits.state`, where a keyword needs it:
-//! a bit per member or item for `unevaluatedProperties` and
-//! `unevaluatedItems`, and a keyed hash per item for `uniqueItems`. A
-//! value's canonical encoding, for `const`, `enum` and `uniqueItems`, is the
-//! one place a value is held whole. Each slot knows the resources entered on
-//! the way to it, the dynamic scope a `$dynamicRef` or `$recursiveRef`
-//! searches. The reading is a strand seed (`Read`), so every format whose
-//! values can be read a second time is validated alike.
+//! each name its schemas mention; and, charged to `Limits.state`, where a
+//! keyword needs it a bit per member or item for `unevaluatedProperties` and
+//! `unevaluatedItems` and a keyed hash per item for `uniqueItems`, and why each
+//! slot failed where the errors are asked for. A value's canonical encoding,
+//! for `const`, `enum` and `uniqueItems`, is the one place a value is held
+//! whole. Each slot knows the resources entered on the way to it, the dynamic
+//! scope a `$dynamicRef` or `$recursiveRef` searches. The reading is a strand
+//! seed (`Read`), so every format whose values can be read a second time is
+//! validated alike.
 const std = @import("std");
 const aegis = @import("aegis");
 const strand = @import("strand");
@@ -62,7 +63,30 @@ pub const Scope = struct {
 
 /// A schema to apply at a location, the dynamic scope it is reached in, and
 /// (collecting errors) the keyword location it is reached by.
-pub const Root = struct { node: Node, scope: ?*const Scope, path: []const u8 = "" };
+pub const Root = struct { node: Node, scope: ?*const Scope, path: ?*const Path = null };
+
+/// A keyword location, by its last step: a keyword and, where it holds many
+/// schemas, which of them, on what leads to it.
+pub const Path = struct {
+    outer: ?*const Path,
+    keyword: dialect.Keyword,
+    under: Under,
+
+    pub const Under = union(enum) { none, name: []const u8, index: u64 };
+};
+
+/// One failing keyword as the location of the value keeps it. A branch may yet
+/// pass, so its `Record` is written only once the validation gives it.
+pub const Failure = struct {
+    /// Where the value is in the instance.
+    instance: []const Pointer.Step,
+    /// How its schema was reached.
+    path: ?*const Path,
+    node: Node,
+    /// Null for the schema itself, `false`.
+    keyword: ?dialect.Keyword,
+    message: []const u8,
+};
 
 /// Why an invalid instance is invalid: one failing keyword.
 pub const Record = struct {
@@ -95,9 +119,8 @@ pub const Evaluator = struct {
     state: usize = 0,
     /// Bytes of digits past their spelling in the values encoded so far.
     expanded: usize = 0,
-    /// Keeping a record of each failing keyword, up to `Limits.errors`.
+    /// Keeping why each slot failed, up to `Limits.errors`.
     collect: bool = false,
-    records: std.ArrayList(Record) = .empty,
     /// Where in the instance the value being read is.
     instance: Pointer = .{},
     /// The validation's `Io`, checked for cancellation.
@@ -145,7 +168,7 @@ pub const Evaluator = struct {
     /// in place, its links pointing at them in its instructions' order. A
     /// searching reference applies what the dynamic scope finds. The depth
     /// is the compiler's bounded chain.
-    fn expand(e: *Evaluator, at: *Location, n: Node, outer: ?*const Scope, path: []const u8) Error!u32 {
+    fn expand(e: *Evaluator, at: *Location, n: Node, outer: ?*const Scope, path: ?*const Path) Error!u32 {
         if (e.frames >= e.limits.frames) return error.TooManyFrames;
         const index: u32 = @intCast(at.slots.items.len);
         const info = e.program.node(n);
@@ -161,7 +184,7 @@ pub const Evaluator = struct {
         }
         var children: std.ArrayList(Node) = .empty;
         defer children.deinit(at.memory);
-        var paths: std.ArrayList([]const u8) = .empty;
+        var paths: std.ArrayList(?*const Path) = .empty;
         defer paths.deinit(at.memory);
         for (e.program.instructionsOf(n)) |ins| {
             const before = children.items.len;
@@ -175,7 +198,7 @@ pub const Evaluator = struct {
         const start = at.links.items.len;
         try at.links.appendNTimes(at.memory, 0, children.items.len);
         for (children.items, 0..) |c, k| {
-            const slot = try e.expand(at, c, scope, if (e.collect) paths.items[k] else "");
+            const slot = try e.expand(at, c, scope, if (e.collect) paths.items[k] else null);
             at.links.items[start + k] = slot;
         }
         return index;
@@ -213,26 +236,86 @@ pub const Evaluator = struct {
         return found;
     }
 
-    /// Marks the slot at `index` failed and, collecting, records why: the
+    /// Marks the slot at `index` failed and, collecting, keeps why: the
     /// keyword (null for the schema itself) and a message.
     fn fail(e: *Evaluator, at: *Location, index: u32, keyword: ?dialect.Keyword, why: []const u8) Error!void {
         const s = &at.slots.items[index];
         s.ok = false;
-        // Records made in branches later dropped count too, so the bound
-        // here is wider than the output's.
-        if (!e.collect or e.records.items.len >= e.limits.errors *| 8) return;
+        if (!e.collect or s.errors.items.len >= e.limits.errors) return;
+        const instance = at.where orelse try e.keepSteps(at, e.instance.steps.constItems());
+        at.where = instance;
+        try e.keepFailure(at, s, .{ .instance = instance, .path = s.path, .node = s.node, .keyword = keyword, .message = why });
+    }
+
+    /// The failures of `inner`'s root `k`, which failed slot `s` of `at`,
+    /// become the slot's: copied, since `inner`'s memory is the next value's.
+    /// A slot keeps the first `Limits.errors` of its own and its children's,
+    /// so those a validation gives are the first of them all.
+    fn take(e: *Evaluator, at: *Location, s: *Slot, inner: *const Location, k: usize) Error!void {
+        const theirs = inner.slots.items[inner.roots.items[k]].errors.items;
+        var last: ?struct { of: Failure, kept: Failure } = null;
+        for (theirs[0..@min(theirs.len, e.limits.errors - s.errors.items.len)]) |i| {
+            const failure = inner.failures.items[i];
+            var kept = failure;
+            // One value's failures share where it is, and one schema's how it
+            // was reached.
+            kept.instance = if (last != null and last.?.of.instance.ptr == failure.instance.ptr) last.?.kept.instance else try e.keepSteps(at, failure.instance);
+            kept.path = if (last != null and last.?.of.path == failure.path) last.?.kept.path else try e.keepPath(at, failure.path, s.path);
+            try e.keepFailure(at, s, kept);
+            last = .{ .of = failure, .kept = kept };
+        }
+    }
+
+    /// Everything a location keeps of its failures is charged to its state.
+    fn keepFailure(e: *Evaluator, at: *Location, s: *Slot, failure: Failure) Error!void {
+        try e.charge(at, @sizeOf(Failure) + @sizeOf(u32));
+        try at.failures.append(at.memory, failure);
+        try s.errors.append(at.memory, @intCast(at.failures.items.len - 1));
+    }
+
+    fn keepSteps(e: *Evaluator, at: *Location, steps: []const Pointer.Step) Error![]const Pointer.Step {
+        try e.charge(at, @sizeOf(Pointer.Step) * steps.len);
+        return at.memory.dupe(Pointer.Step, steps);
+    }
+
+    /// `path` down to `kept`, which it goes through and `at` holds already.
+    fn keepPath(e: *Evaluator, at: *Location, path: ?*const Path, kept: ?*const Path) Error!?*const Path {
+        var first = kept;
+        var link = &first;
+        var from = path;
+        while (from != kept) {
+            const step = from.?; // a child's path begins with its owner's
+            try e.charge(at, @sizeOf(Path));
+            const copy = try at.memory.create(Path);
+            copy.* = .{ .outer = kept, .keyword = step.keyword, .under = step.under };
+            link.* = copy;
+            link = &copy.outer;
+            from = step.outer;
+        }
+        return first;
+    }
+
+    /// `failure` written out, on the validation's scratch.
+    pub fn record(e: *const Evaluator, failure: Failure) error{OutOfMemory}!Record {
         var instance: std.Io.Writer.Allocating = .init(e.scratch);
-        e.instance.format(&instance.writer) catch return error.OutOfMemory;
-        const name = if (keyword) |k| k.name() else "";
-        const slash: []const u8 = if (keyword != null) "/" else "";
-        const info = e.program.node(s.node);
-        try e.records.append(e.scratch, .{
+        Pointer.writeSteps(&instance.writer, failure.instance) catch return error.OutOfMemory;
+        // The path is linked from its last step to its first.
+        var steps: std.ArrayList(*const Path) = .empty;
+        defer steps.deinit(e.scratch);
+        var from = failure.path;
+        while (from) |step| : (from = step.outer) try steps.append(e.scratch, step);
+        std.mem.reverse(*const Path, steps.items);
+        var path: std.Io.Writer.Allocating = .init(e.scratch);
+        writePath(&path.writer, steps.items) catch return error.OutOfMemory;
+        const name: ?[]const u8 = if (failure.keyword) |k| k.name() else null;
+        if (name) |n| path.writer.print("/{s}", .{n}) catch return error.OutOfMemory;
+        const info = e.program.node(failure.node);
+        return .{
             .instance_location = instance.written(),
-            .keyword_location = try std.mem.concat(e.scratch, u8, &.{ s.path, slash, name }),
-            .absolute_keyword_location = try info.place.absolute(e.scratch, info.base, if (keyword) |k| k.name() else null),
-            .message = why,
-        });
-        try s.errors.append(at.memory, @intCast(e.records.items.len - 1));
+            .keyword_location = path.written(),
+            .absolute_keyword_location = try info.place.absolute(e.scratch, info.base, name),
+            .message = failure.message,
+        };
     }
 
     /// Counts `bytes` of instance read, and once per MiB checks whether the
@@ -293,6 +376,9 @@ pub const Location = struct {
     duplicate: bool = false,
     /// Each item's hash, and where it lies, for `uniqueItems`.
     hashes: std.ArrayList(Hashed) = .empty,
+    /// Collecting: why its slots failed, and where the value is, once one did.
+    failures: std.ArrayList(Failure) = .empty,
+    where: ?[]const Pointer.Step = null,
     /// State charged for this location, given back when it closes.
     charged: usize = 0,
 
@@ -335,8 +421,9 @@ pub const Slot = struct {
     /// `unevaluated*` which of them its subschema found valid.
     evaluated: std.bit_set.Dynamic = .{},
     unevaluated_valid: std.bit_set.Dynamic = .{},
-    /// Collecting: its keyword location, and the records of why it failed.
-    path: []const u8 = "",
+    /// Collecting: its keyword location, and why it failed, by index into
+    /// `Location.failures`, at most `Limits.errors` of them.
+    path: ?*const Path = null,
     errors: std.ArrayList(u32) = .empty,
 
     fn present(s: *const Slot, name: []const u8) bool {
@@ -347,34 +434,45 @@ pub const Slot = struct {
 
 /// The keyword locations of the slots `ins` applies in place, `count` of
 /// them, below `path`.
-fn inPlacePaths(at: *const Location, path: []const u8, ins: Program.Instruction, count: usize, out: *std.ArrayList([]const u8)) Error!void {
-    const name = ins.keyword.name();
+fn inPlacePaths(at: *const Location, path: ?*const Path, ins: Program.Instruction, count: usize, out: *std.ArrayList(?*const Path)) Error!void {
     switch (ins.op) {
-        .all_of, .any_of, .one_of => for (0..count) |k| try out.append(at.memory, try at.memory.print("{s}/{s}/{d}", .{ path, name, k })),
+        .all_of, .any_of, .one_of => for (0..count) |k| try out.append(at.memory, try below(at, path, ins.keyword, .{ .index = k })),
         .conditional => |c| {
-            try out.append(at.memory, try at.memory.print("{s}/if", .{path}));
-            if (c.then != null) try out.append(at.memory, try at.memory.print("{s}/then", .{path}));
-            if (c.@"else" != null) try out.append(at.memory, try at.memory.print("{s}/else", .{path}));
+            try out.append(at.memory, try below(at, path, .@"if", .none));
+            if (c.then != null) try out.append(at.memory, try below(at, path, .then, .none));
+            if (c.@"else" != null) try out.append(at.memory, try below(at, path, .@"else", .none));
         },
-        .dependent_schemas => |deps| for (deps) |dep| try out.append(at.memory, try below(at, path, name, dep.name)),
-        else => for (0..count) |_| try out.append(at.memory, try at.memory.print("{s}/{s}", .{ path, name })),
+        .dependent_schemas => |deps| for (deps) |dep| try out.append(at.memory, try below(at, path, ins.keyword, .{ .name = dep.name })),
+        else => for (0..count) |_| try out.append(at.memory, try below(at, path, ins.keyword, .none)),
     }
 }
 
-/// `path/keyword/token`, the token escaped as a JSON Pointer's.
-fn below(at: *const Location, path: []const u8, keyword: []const u8, token: []const u8) Error![]const u8 {
-    var out: std.Io.Writer.Allocating = .init(at.memory);
-    out.writer.print("{s}/{s}/", .{ path, keyword }) catch return error.OutOfMemory;
-    Pointer.writeToken(&out.writer, token) catch return error.OutOfMemory;
-    return out.written();
+/// The keyword location `under` `keyword`, below `path`, in `at`'s memory.
+fn below(at: *const Location, path: ?*const Path, keyword: dialect.Keyword, under: Path.Under) error{OutOfMemory}!*const Path {
+    const made = try at.memory.create(Path);
+    made.* = .{ .outer = path, .keyword = keyword, .under = under };
+    return made;
 }
 
-/// The keyword location of a slot of `inner`, a child's, collecting; empty
+/// The keyword location of a slot of `inner`, a child's, collecting; null
 /// otherwise.
-fn childPath(e: *Evaluator, inner: *const Location, s: *const Slot, ins: Program.Instruction, token: ?[]const u8) Error![]const u8 {
-    if (!e.collect) return "";
-    if (token) |t| return below(inner, s.path, ins.keyword.name(), t);
-    return inner.memory.print("{s}/{s}", .{ s.path, ins.keyword.name() });
+fn childPath(e: *Evaluator, inner: *const Location, s: *const Slot, ins: Program.Instruction, under: Path.Under) error{OutOfMemory}!?*const Path {
+    return if (e.collect) try below(inner, s.path, ins.keyword, under) else null;
+}
+
+/// The keyword location `steps` make, the first of them first.
+fn writePath(w: *std.Io.Writer, steps: []const *const Path) std.Io.Writer.Error!void {
+    for (steps) |step| {
+        try w.print("/{s}", .{step.keyword.name()});
+        switch (step.under) {
+            .none => {},
+            .name => |name| {
+                try w.writeByte('/');
+                try Pointer.writeToken(w, name);
+            },
+            .index => |i| try w.print("/{d}", .{i}),
+        }
+    }
 }
 
 /// Why an instruction failed, in a few words.
@@ -638,11 +736,11 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
         const slot: u32 = @intCast(si);
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
             .properties => |props| for (props) |prop| if (std.mem.eql(u8, prop.name, key)) {
-                try roots.append(inner.memory, .{ .node = prop.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, prop.name) });
+                try roots.append(inner.memory, .{ .node = prop.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, .{ .name = prop.name }) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .pattern_properties => |list| for (list) |entry| if (try e.matches(entry.pattern, key)) {
-                try roots.append(inner.memory, .{ .node = entry.node, .scope = s.scope, .path = if (e.collect) try below(inner, s.path, ins.keyword.name(), entry.source) else "" });
+                try roots.append(inner.memory, .{ .node = entry.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, .{ .name = entry.source }) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .evaluates_every_member => if (at.tracking) s.evaluated.set(@intCast(index)),
@@ -655,12 +753,12 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
                     break;
                 };
                 if (!named) {
-                    try roots.append(inner.memory, .{ .node = ap.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                    try roots.append(inner.memory, .{ .node = ap.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, .none) });
                     try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
                 }
             },
             .unevaluated_properties => |n| {
-                try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, .none) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .unevaluated });
             },
             .property_names => |n| if (!try nameValid(e, n, s.scope, key)) {
@@ -690,26 +788,24 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
     defer e.close(inner);
     var roots: std.ArrayList(Root) = .empty;
     var owners: std.ArrayList(Owner) = .empty;
-    var position: [24]u8 = undefined;
-    const token = std.mem.print(&position, "{d}", .{i}) catch aegis.assert.never("an index of at most 20 digits fits 24 bytes");
     for (at.slots.items, 0..) |*s, si| {
         if (e.program.node(s.node).verdict != .keywords) continue;
         const slot: u32 = @intCast(si);
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
             .prefix_items => |nodes| if (i < nodes.len) {
-                try roots.append(inner.memory, .{ .node = nodes[@intCast(i)], .scope = s.scope, .path = try childPath(e, inner, s, ins, token) });
+                try roots.append(inner.memory, .{ .node = nodes[@intCast(i)], .scope = s.scope, .path = try childPath(e, inner, s, ins, .{ .index = i }) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .items => |it| if (i >= it.from) {
-                try roots.append(inner.memory, .{ .node = it.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try roots.append(inner.memory, .{ .node = it.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, .none) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .contains => |ct| {
-                try roots.append(inner.memory, .{ .node = ct.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try roots.append(inner.memory, .{ .node = ct.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, .none) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .contains, .evaluates = ct.evaluates });
             },
             .unevaluated_items => |n| {
-                try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, .none) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .unevaluated });
             },
             else => {},
@@ -791,7 +887,7 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, root
             .all => {
                 if (!valid) {
                     s.ok = false;
-                    if (e.collect) try s.errors.appendSlice(at.memory, inner.slots.items[inner.roots.items[k]].errors.items);
+                    if (e.collect) try e.take(at, s, inner, k);
                 }
                 if (at.tracking) s.evaluated.set(j);
             },
@@ -934,11 +1030,15 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
 }
 
 /// The slot at `index` fails with its child at `link`: collecting, the
-/// child's records become the slot's.
+/// child's failures become the slot's.
 fn adopt(e: *Evaluator, at: *Location, index: u32, link: u32) Error!void {
     const s = &at.slots.items[index];
     s.ok = false;
-    if (e.collect) try s.errors.appendSlice(at.memory, at.slots.items[at.links.items[link]].errors.items);
+    if (!e.collect) return;
+    const theirs = at.slots.items[at.links.items[link]].errors.items;
+    const kept = theirs[0..@min(theirs.len, e.limits.errors - s.errors.items.len)];
+    try e.charge(at, @sizeOf(u32) * kept.len);
+    try s.errors.appendSlice(at.memory, kept);
 }
 
 /// Whether the child at `link` passed; if so, where tracked, its evaluated

@@ -10,7 +10,8 @@ const Bytes = aegis.units.Bytes(usize);
 frames: usize = 64 * 1024,
 /// Per-container state, where a keyword needs some (`unevaluatedProperties`,
 /// `unevaluatedItems`, `uniqueItems`, `dependentRequired`,
-/// `dependentSchemas`), charged as it grows. It bounds as much again of the
+/// `dependentSchemas`), and why each schema failed so far, for a validation
+/// asked for its errors, charged as it grows. It bounds as much again of the
 /// digits numbers have past their spelling (`0x1p4000`) in the values
 /// `const`, `enum` and `uniqueItems` compare, over the whole validation.
 state: Bytes = .literal("16MiB"),

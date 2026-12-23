@@ -26,7 +26,12 @@ pub fn pop(l: *Location) void {
 
 /// The pointer: `` for the whole document, `/a/0/b~1c` for a step under it.
 pub fn format(l: Location, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    for (l.steps.constItems()) |step| {
+    return writeSteps(w, l.steps.constItems());
+}
+
+/// The pointer `steps` make.
+pub fn writeSteps(w: *std.Io.Writer, steps: []const Step) std.Io.Writer.Error!void {
+    for (steps) |step| {
         try w.writeByte('/');
         switch (step) {
             .name => |n| try writeToken(w, n),

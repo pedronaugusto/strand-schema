@@ -153,6 +153,9 @@ pub const Registry = struct {
         const parts = splitFragment(target);
         const root = r.resources.get(parts.uri) orelse try r.fetch(parts.uri, d);
         r.failed = target;
+        // A document still being read: a meta-schema that names itself, or
+        // one that names it.
+        if (!r.scopes.contains(root)) return error.Invalid;
         const fragment = parts.fragment orelse "";
         if (fragment.len == 0) return r.targetOf(root);
         // The fragment is percent-encoded (uri.parse checked each escape).
@@ -281,6 +284,9 @@ pub const Registry = struct {
                 return;
             },
         };
+        // Known by where it was read before its meta-schema is looked up, which
+        // may be it.
+        if (root) try r.putResource(scope.base, value);
         // `$schema` where a resource begins: a document's root, whose draft
         // the rest of it is read in, or an `$id`.
         const declared = member(members, "$schema");
@@ -293,7 +299,6 @@ pub const Registry = struct {
             else => return error.Invalid,
         };
         if (!root and id_text != null) if (declared) |s| try r.metaschema(&scope, s);
-        if (root) try r.putResource(scope.base, value);
         if (id_text) |text| {
             if (scope.dialect == .draft7 and std.mem.startsWith(u8, text, "#")) {
                 // A plain-name fragment: an anchor in the base it is in.
@@ -361,11 +366,9 @@ pub const Registry = struct {
             error.UnresolvedReference, error.NotFound => error.UnknownDialect,
             else => err,
         };
-        // A meta-schema still being read, its own or one that names it.
-        const meta_scope = r.scopes.get(meta.value) orelse return error.Invalid;
-        scope.dialect = meta_scope.dialect;
-        scope.vocabularies = meta_scope.vocabularies;
-        if (meta_scope.dialect == .draft7 or meta.value.* != .object) return;
+        scope.dialect = meta.scope.dialect;
+        scope.vocabularies = meta.scope.vocabularies;
+        if (meta.scope.dialect == .draft7 or meta.value.* != .object) return;
         const vocabularies = member(meta.value.object, "$vocabulary") orelse return;
         if (vocabularies.* != .object) return error.Invalid;
         scope.vocabularies = .empty;
@@ -374,7 +377,7 @@ pub const Registry = struct {
                 .boolean => |b| b,
                 else => return error.Invalid,
             };
-            if (dialect.vocabularyFromUri(meta_scope.dialect, entry.key)) |v| {
+            if (dialect.vocabularyFromUri(meta.scope.dialect, entry.key)) |v| {
                 scope.vocabularies.insert(v);
             } else if (required) return error.UnsupportedVocabulary;
         }
@@ -616,6 +619,24 @@ test "a document's own `$schema` decides whether its `$ref` hides its `$id`, wha
         \\{"$schema": "http://json-schema.org/draft-07/schema#", "$id": "http://e.com/s.json", "$ref": "#/definitions/a", "definitions": {"a": {}}}
     ), .draft2020_12);
     try testing.expectEqualStrings(default_base, hidden.scope.base);
+}
+
+test "a meta-schema that names itself, or one that names it, is refused where it is read again" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var table: TableLoader = .{ .documents = &.{
+        .{ "http://e.com/meta.json", "{\"$schema\": \"http://e.com/meta.json\", \"$id\": \"http://e.com/meta.json\"}" },
+        .{ "http://e.com/one.json", "{\"$schema\": \"two.json\"}" },
+        .{ "http://e.com/two.json", "{\"$schema\": \"one.json#/$defs/a\"}" },
+    } };
+    for ([_]struct { []const u8, usize }{ .{ "meta.json", 1 }, .{ "one.json", 2 } }) |case| {
+        table.loads = 0;
+        var r: Registry = .init(a, testing.io, &table.loader, .{});
+        const root = try document(a, try a.print("{{\"$schema\": \"http://e.com/{s}\"}}", .{case[0]}));
+        try expect.failure(error.Invalid, r.add(null, root, .draft2020_12));
+        try expect.equal(case[1], table.loads);
+    }
 }
 
 test "anchors: each draft's spelling, dynamic anchors, and no two schemas with one name" {

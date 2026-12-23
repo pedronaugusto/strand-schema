@@ -74,6 +74,24 @@ pub fn encodeAlloc(gpa: std.mem.Allocator, value: Value, max_exponent: u32) Erro
     return out.toOwnedSlice(gpa);
 }
 
+/// The bytes `value`'s numbers take in digits past their spelling: many only
+/// for a power of two (`0x1p4000`), which has far more of them. A caller
+/// bounds what an encoding holds with it, before any digit is written.
+pub fn expansion(value: Value, max_exponent: u32) usize {
+    var total: usize = 0;
+    switch (value) {
+        .number => |text| total = Decimal.room(text, max_exponent) -| text.len,
+        .array => |items| for (items) |item| {
+            total +|= expansion(item, max_exponent);
+        },
+        .object => |members| for (members) |m| {
+            total +|= expansion(m.value, max_exponent);
+        },
+        .null_value, .boolean, .string => {},
+    }
+    return total;
+}
+
 fn byName(_: void, a: Member, b: Member) bool {
     return std.mem.order(u8, a.key, b.key) == .lt;
 }

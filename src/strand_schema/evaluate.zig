@@ -38,7 +38,8 @@ pub const Error = error{
     /// An instance nested deeper than a location names
     /// (`Location.max_steps`), met only collecting errors.
     TooDeep,
-    /// A number past `Limits.exponent`, or state past `Limits.state`.
+    /// A number past `Limits.exponent`, or state or digits held past
+    /// `Limits.state`.
     TooLarge,
     /// A NaN or an infinity, which JSON has no number for.
     UnsupportedValue,
@@ -87,6 +88,8 @@ pub const Evaluator = struct {
     frames: usize = 0,
     /// Bytes of per-container state held now.
     state: usize = 0,
+    /// Bytes of digits past their spelling in the values encoded so far.
+    expanded: usize = 0,
     /// Keeping a record of each failing keyword, up to `Limits.errors`.
     collect: bool = false,
     records: std.ArrayList(Record) = .empty,
@@ -95,7 +98,8 @@ pub const Evaluator = struct {
     /// The validation's `Io`, checked for cancellation.
     io: std.Io,
     /// Bytes of instance read, with the digits its powers of two have past
-    /// their spelling, and where the next check for cancellation falls.
+    /// their spelling and the encodings of the values read whole, and where
+    /// the next check for cancellation falls.
     read_bytes: usize = 0,
     next_check: usize = cancel_interval,
     /// Each pattern's search cache, made when it is first run.
@@ -704,9 +708,15 @@ fn encodeHeld(e: *Evaluator, compound: anytype, held: anytype) ![]const u8 {
     return encodingOf(e, whole);
 }
 
-/// `value`'s canonical encoding, on the validation's scratch.
+/// `value`'s canonical encoding, on the validation's scratch. It is held, so
+/// the digits its numbers have past their spelling are bounded over the whole
+/// validation, and it counts as read: many are canceled as soon as text is.
 pub fn encodingOf(e: *Evaluator, value: Value) Error![]const u8 {
-    return canonical.encodeAlloc(e.scratch, value, e.limits.exponent) catch |err| return unread(err);
+    e.expanded +|= canonical.expansion(value, e.limits.exponent);
+    if (aegis.units.Bytes(usize).fromRaw(e.expanded).compare(e.limits.state) == .gt) return error.TooLarge;
+    const encoding = canonical.encodeAlloc(e.scratch, value, e.limits.exponent) catch |err| return unread(err);
+    try e.consumed(encoding.len);
+    return encoding;
 }
 
 /// Why a number of the instance was not read, as a validation says it.

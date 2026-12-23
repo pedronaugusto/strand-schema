@@ -584,21 +584,53 @@ test "integers in binary count as read, so a validation of many is checked for c
 
 test "the digits of a power of two count as read, so a validation of many is checked for cancellation" {
     const shakedown = @import("shakedown");
-    var s = try compile(testing.allocator, testing.io, strand.json, "{\"items\": {\"type\": \"number\"}}", .{});
-    defer s.deinit();
     // 300 numbers of 3914 digits, over a MiB together, in under 4 KiB of text.
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(testing.allocator);
     try text.appendSlice(testing.allocator, ".{ ");
     for (0..300) |_| try text.appendSlice(testing.allocator, "0x1p13000, ");
     try text.append(testing.allocator, '}');
+    // Each streamed, and each read whole for its encoding alone.
+    for ([_][]const u8{ "{\"items\": {\"type\": \"number\"}}", "{\"uniqueItems\": true}" }) |schema| {
+        errdefer std.debug.print("schema {s}\n", .{schema});
+        var s = try compile(testing.allocator, testing.io, strand.json, schema, .{});
+        defer s.deinit();
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const fio = try shakedown.FaultIo.init(testing.allocator, testing.io, .{ .plan = &.{
+            .{ .at = .{ .nth = .{ .call = .checkCancel, .n = 1 } }, .fault = .cancel },
+        } });
+        defer fio.deinit();
+        try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.zon, text.items, .{}));
+    }
+}
+
+test "the digits powers of two have past their spelling are bounded where they are held, in an instance and in a schema" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
-    const fio = try shakedown.FaultIo.init(testing.allocator, testing.io, .{ .plan = &.{
-        .{ .at = .{ .nth = .{ .call = .checkCancel, .n = 1 } }, .fault = .cancel },
-    } });
-    defer fio.deinit();
-    try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.zon, text.items, .{}));
+    const a = state.allocator();
+    // Three numbers of over 3900 digits each.
+    const instance = ".{ 0x1p13000, 0x1p13001, 0x1p13002 }";
+    for ([_][]const u8{ "{\"uniqueItems\": true}", "{\"items\": {\"not\": {\"const\": 0}}}" }) |schema| {
+        errdefer std.debug.print("schema {s}\n", .{schema});
+        var s = try compile(testing.allocator, testing.io, strand.json, schema, .{});
+        defer s.deinit();
+        try testing.expect(try s.validate(testing.io, a, strand.zon, instance, .{}));
+        var small = try compile(testing.allocator, testing.io, strand.json, schema, .{ .limits = .{ .state = .fromRaw(8 * 1024) } });
+        defer small.deinit();
+        try testing.expect(try small.validate(testing.io, a, strand.zon, ".{ 1, 2, 3 }", .{}));
+        try expect.failure(error.TooLarge, small.validate(testing.io, a, strand.zon, instance, .{}));
+    }
+    for ([_][]const u8{
+        ".{ .@\"enum\" = .{ 0x1p13000, 0x1p13001, 0x1p13002 } }",
+        ".{ .minimum = 0x1p13000, .maximum = 0x1p13002, .exclusiveMaximum = 0x1p13003 }",
+    }) |schema| {
+        errdefer std.debug.print("schema {s}\n", .{schema});
+        var s = try compile(testing.allocator, testing.io, strand.zon, schema, .{});
+        defer s.deinit();
+        try testing.expect(try s.validate(testing.io, a, strand.zon, "0x1p13001", .{}));
+        try expect.failure(error.TooLarge, compile(testing.allocator, testing.io, strand.zon, schema, .{ .limits = .{ .schema_bytes = .fromRaw(8 * 1024) } }));
+    }
 }
 
 test "numbers by their value, past a double's precision, and patterns as ECMAScript reads them" {

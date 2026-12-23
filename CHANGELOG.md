@@ -21,7 +21,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a `strand.json.Reading`.
 - A number is read by its value in every spelling its format allows, in an instance and in a
   schema: `0x10`, `0o20`, `0b1_0000`, `.5`, `5.`, `+1`, `007`, `0x1.8p3`. A spelling JSON does
-  not have was `error.TooLarge` in an instance and `error.Invalid` in a schema.
+  not have was `error.TooLarge` in an instance and `error.Invalid` in a schema. The digits a
+  power of two (`0x1p4000`) has past its spelling are bounded where they are held, by
+  `Limits.state` in an instance and `Limits.schema_bytes` in a schema.
 - **Breaking:** a NaN or an infinity is `error.UnsupportedValue` from `Schema.compile` and
   `Schema.validate` in every format, where it was `error.TooLarge`, `error.UnexpectedType` or
   `error.Invalid` by the format. A ZON literal that is no number is `error.SyntaxError` from

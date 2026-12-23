@@ -132,6 +132,8 @@ const Compiler = struct {
     keyword: ?Keyword = null,
     /// The node a cycle or a chain was found at.
     culprit: ?Node = null,
+    /// Bytes of digits past their spelling in the numbers compiled so far.
+    expanded: usize = 0,
 
     fn run(c: *Compiler, root: *const Value, options: Options) Error!Program {
         const start = try c.registry.add(options.retrieval, root, options.dialect orelse .draft2020_12);
@@ -575,6 +577,7 @@ const Compiler = struct {
 
     /// The canonical encoding of an `enum` or `const` value.
     fn encoding(c: *Compiler, v: *const Value) Error![]const u8 {
+        try c.expand(v);
         return canonical.encodeAlloc(c.arena, v.*, c.limits.exponent);
     }
 
@@ -583,8 +586,17 @@ const Compiler = struct {
             .number => |t| t,
             else => return error.Invalid,
         };
+        try c.expand(v);
         const buffer = try c.arena.alloc(u8, Decimal.room(text, c.limits.exponent));
         return Decimal.parse(text, buffer, c.limits.exponent);
+    }
+
+    /// Counts the digits `v`'s numbers have past their spelling, before any
+    /// is written: the program holds them, and `Limits.schema_bytes` bounds
+    /// them as it does the document.
+    fn expand(c: *Compiler, v: *const Value) Error!void {
+        c.expanded +|= canonical.expansion(v.*, c.limits.exponent);
+        if (aegis.units.Bytes(usize).fromRaw(c.expanded).compare(c.limits.schema_bytes) == .gt) return error.TooLarge;
     }
 
     /// A non-negative integer (`2.0` is one), saturating at `u64`'s largest.

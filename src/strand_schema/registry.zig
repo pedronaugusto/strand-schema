@@ -235,11 +235,15 @@ pub const Registry = struct {
                 from = text.len - if (tokens.rest) |rest| rest.len + 1 else 0;
             }
         }
+        if (from == text.len) return r.targetOf(at);
+        // A `$schema` names a schema read already: its document may be read
+        // no further than here, and this one come later with its identifiers.
+        if (r.meta_depth > 0) return error.Invalid;
         switch (at.*) {
             .object, .boolean => {},
             else => return .{ .value = at, .scope = scope },
         }
-        if (from < text.len) try r.index(at, .{
+        try r.index(at, .{
             .base = scope.base,
             .dialect = scope.dialect,
             .vocabularies = scope.vocabularies,
@@ -362,10 +366,13 @@ pub const Registry = struct {
         r.meta_depth += 1;
         defer r.meta_depth -= 1;
         if (r.meta_depth > r.limits.reference_chain) return error.TooLarge;
+        const reading = r.failed;
         const meta = r.lookup(scope.base, text, scope.dialect) catch |err| return switch (err) {
             error.UnresolvedReference, error.NotFound => error.UnknownDialect,
             else => err,
         };
+        // Back to the document whose `$schema` it is.
+        r.failed = reading;
         scope.dialect = meta.scope.dialect;
         scope.vocabularies = meta.scope.vocabularies;
         if (meta.scope.dialect == .draft7 or meta.value.* != .object) return;
@@ -636,6 +643,30 @@ test "a meta-schema that names itself, or one that names it, is refused where it
         const root = try document(a, try a.print("{{\"$schema\": \"http://e.com/{s}\"}}", .{case[0]}));
         try expect.failure(error.Invalid, r.add(null, root, .draft2020_12));
         try expect.equal(case[1], table.loads);
+    }
+}
+
+test "a `$schema` names a schema already read, and leaves one yet to be read its identifiers" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    // `b` read before the schema that names it.
+    var r: Registry = .init(a, testing.io, null, .{});
+    const t = try r.add(null, try document(a,
+        \\{"$id": "http://e.com/s.json", "$defs": {
+        \\ "b": {"$id": "b.json", "$schema": "https://json-schema.org/draft/2019-09/schema"},
+        \\ "c": {"$id": "c.json", "$schema": "s.json#/$defs/b"}}}
+    ), .draft2020_12);
+    try expect.equal(Dialect.draft2019_09, (try r.lookup(t.scope.base, "c.json", .draft2020_12)).scope.dialect);
+    // Read after it, where no schema is expected, and no schema at all.
+    for ([_][]const u8{
+        "{\"$id\": \"http://e.com/s.json\", \"$defs\": {\"a\": {\"$id\": \"a.json\", \"$schema\": \"s.json#/$defs/b\"}, \"b\": {\"$id\": \"b.json\"}}}",
+        "{\"$id\": \"http://e.com/s.json\", \"x\": {}, \"$defs\": {\"a\": {\"$id\": \"a.json\", \"$schema\": \"s.json#/x\"}}}",
+        "{\"$id\": \"http://e.com/s.json\", \"x\": 1, \"$defs\": {\"a\": {\"$id\": \"a.json\", \"$schema\": \"s.json#/x\"}}}",
+    }) |text| {
+        errdefer std.debug.print("schema {s}\n", .{text});
+        var each: Registry = .init(a, testing.io, null, .{});
+        try expect.failure(error.Invalid, each.add(null, try document(a, text), .draft2020_12));
     }
 }
 

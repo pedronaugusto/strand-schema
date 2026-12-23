@@ -896,6 +896,12 @@ test "a diagnostic names the keyword where compiling stopped" {
     try testing.expectEqualStrings("urn:strand:schema#/properties/a~0b/type", d.location());
     try expect.failure(error.UnresolvedReference, compiled(a, "{\"$id\": \"http://e.com/s\", \"$ref\": \"other.json\"}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("http://e.com/other.json", d.location());
+    // Two schemas with one URI, in a document read after its meta-schema was.
+    var table: TableLoader = .{ .documents = &.{.{ "http://e.com/meta.json", "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\"}" }} };
+    try expect.failure(error.Invalid, compiled(a,
+        \\{"$schema": "http://e.com/meta.json", "$defs": {"a": {"$id": "x"}, "b": {"$id": "x"}}}
+    , .{ .diagnostics = &d, .loader = &table.loader, .retrieval = "http://e.com/s.json" }));
+    try testing.expectEqualStrings("http://e.com/s.json", d.location());
 }
 
 /// A loader over a table of URIs and documents.

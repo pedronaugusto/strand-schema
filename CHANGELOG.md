@@ -62,6 +62,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not the draft of `Options.dialect` or of the schema that refers to it.
 - A meta-schema whose `$schema` names itself, or one that names it, is `error.Invalid` after one
   load of each.
+- `Diagnostics` names the document that does not compile where its custom meta-schema was read
+  first, not the meta-schema.
 - A schema of many `$dynamicRef`s or `$recursiveRef`s, and many schemas they could land on, is
   checked for reference cycles in time and memory in proportion to it.
 - Under `.unsupported_pattern = .downgrade`, `unevaluatedProperties` refuses no member a

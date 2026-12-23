@@ -48,7 +48,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   which was `error.UnexpectedType`, and a schema in either format may hold numbers, which was
   `error.Invalid`.
 - The integers of a CBOR or MessagePack instance count as read, so a long array of them is
-  checked for cancellation once per MiB like any other.
+  checked for cancellation once per MiB like any other. So do the members and items no schema
+  applies to.
 - Compiling takes memory in proportion to the schema: a subschema holds its own step of its
   location, not the whole of it, and a reference is resolved in one buffer. The base URIs its
   `$id`s resolve to, and the locations of downgraded keywords, are bounded by

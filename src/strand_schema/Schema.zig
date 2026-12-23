@@ -814,6 +814,36 @@ test "a validation checks for cancellation once per MiB, and a cancel stops it m
     try expect.equal(6, fio.count(.checkCancel));
 }
 
+test "what no schema applies to counts as read, so a validation that passes over it is checked for cancellation" {
+    const shakedown = @import("shakedown");
+    // 2 MiB of strings, as the instance and as one member of it.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(testing.allocator);
+    try text.appendSlice(testing.allocator, "{\"huge\":");
+    const member = text.items.len;
+    for (0..2 * 1024) |i| {
+        try text.appendSlice(testing.allocator, if (i == 0) "[\"" else ",\"");
+        try text.appendNTimes(testing.allocator, 'x', 1022);
+        try text.append(testing.allocator, '"');
+    }
+    try text.appendSlice(testing.allocator, "]}");
+    for ([_]struct { []const u8, []const u8 }{
+        .{ "{\"type\": \"array\"}", text.items[member .. text.items.len - 1] },
+        .{ "{\"properties\": {\"id\": {\"type\": \"integer\"}}}", text.items },
+    }) |case| {
+        errdefer std.debug.print("schema {s}\n", .{case[0]});
+        var s = try compile(testing.allocator, testing.io, strand.json, case[0], .{});
+        defer s.deinit();
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const fio = try shakedown.FaultIo.init(testing.allocator, testing.io, .{ .plan = &.{
+            .{ .at = .{ .nth = .{ .call = .checkCancel, .n = 1 } }, .fault = .cancel },
+        } });
+        defer fio.deinit();
+        try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.json, case[1], .{}));
+    }
+}
+
 test "integers in binary count as read, so a validation of many is checked for cancellation" {
     const shakedown = @import("shakedown");
     var s = try compile(testing.allocator, testing.io, strand.json, "{\"items\": {\"type\": \"integer\"}}", .{});

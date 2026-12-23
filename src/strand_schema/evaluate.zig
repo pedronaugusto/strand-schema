@@ -576,6 +576,7 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
         .begin => |header| switch (header.kind) {
             .map, .record => {
                 at.container = .object;
+                try e.consumed(2);
                 var compound = try access.begin(header.kind);
                 defer compound.abort();
                 try typeChecks(e, at, .object, null);
@@ -590,6 +591,7 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
             },
             .sequence, .tuple => {
                 at.container = .array;
+                try e.consumed(2);
                 var compound = try access.begin(header.kind);
                 defer compound.abort();
                 try typeChecks(e, at, .array, null);
@@ -797,6 +799,7 @@ fn nameValid(e: *Evaluator, n: Node, scope: ?*const Scope, key: []const u8) Erro
 }
 
 fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
+    try e.consumed(1);
     try track(e, at, i);
     const inner = try e.begin();
     defer e.close(inner);
@@ -892,11 +895,14 @@ fn unread(err: canonical.Error) Error {
 const Held = struct { start: usize, end: usize, encoding: []const u8 };
 
 /// Reads the next member's or item's value at `inner` against `roots`, each
-/// outcome to its owner; `held`, a value already passed over, is read from where it
-/// lies.
+/// outcome to its owner, or passes over it where there are none; `held`, a
+/// value already passed over, is read from where it lies.
 fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, roots: []const Root, owners: []const Owner, index: u64, held: ?Held) !void {
     if (roots.len == 0) {
-        if (held == null) _ = try compound.hold();
+        if (held == null) {
+            const passed = try compound.hold();
+            try e.consumed(passed.end -| passed.start);
+        }
         return;
     }
     try e.open(inner, roots);

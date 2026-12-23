@@ -147,7 +147,6 @@ const Compiler = struct {
             try c.drain();
             if (c.nodes.items.len == before) break;
         }
-        try c.checkCycles();
         var dynamic: std.ArrayList(Program.DynamicAnchor) = .empty;
         var recursive: std.ArrayList(Program.RecursiveRoot) = .empty;
         var anchors = c.registry.anchors.iterator();
@@ -159,6 +158,7 @@ const Compiler = struct {
         for (c.scopes.items, 0..) |scope, i| {
             if (scope.recursive_anchor) try recursive.append(c.arena, .{ .base = scope.base, .node = c.nodeAt(i) });
         }
+        try c.checkCycles(dynamic.items, recursive.items);
         return .{ .nodes = c.nodes.items, .instructions = c.instructions.items, .root = first, .dynamic_anchors = dynamic.items, .recursive_roots = recursive.items, .downgrades = c.downgrades.items };
     }
 
@@ -490,81 +490,72 @@ const Compiler = struct {
         }
     }
 
-    /// The nodes a node may apply where it already is: its in-place
-    /// instructions' nodes, and for a searching reference every schema the
-    /// search could land on.
-    fn inPlace(c: *Compiler, n: Node, out: *std.ArrayList(Node)) Error!void {
-        out.clearRetainingCapacity();
-        const info = c.nodes.items[n.raw()];
-        for (c.instructions.items[info.first..][0..info.count]) |ins| {
-            try ins.op.inPlace(out, c.arena);
-            switch (ins.op) {
-                .dynamic_ref => |dr| if (dr.anchor) |name| for (c.nodes.items, 0..) |other, i| {
-                    if (c.isDynamicAnchor(other.source, name)) try out.append(c.arena, c.nodeAt(i));
-                },
-                .recursive_ref => |rr| if (rr.anchored) for (c.scopes.items, 0..) |s, i| {
-                    if (s.recursive_anchor) try out.append(c.arena, c.nodeAt(i));
-                },
-                else => {},
-            }
-        }
-    }
-
-    fn isDynamicAnchor(_: *Compiler, value: *const Value, name: []const u8) bool {
-        if (value.* != .object) return false;
-        const a = member(value.object, "$dynamicAnchor") orelse return false;
-        return a.* == .string and std.mem.eql(u8, a.string, name);
-    }
-
     /// Refuses a cycle of in-place applications, and a chain of them past
     /// `Limits.reference_chain`: a depth-first walk with no recursion, each
-    /// node's chain the longest below it.
-    fn checkCycles(c: *Compiler) Error!void {
-        const total = c.nodes.items.len;
+    /// node's chain the longest below it. A searching reference may apply any
+    /// of `dynamic` with its name, or of `recursive`: each search is a vertex
+    /// of its own past the nodes, which its references lead to and which leads
+    /// to what it could land on, so the graph is no larger than the schema.
+    fn checkCycles(c: *Compiler, dynamic: []const Program.DynamicAnchor, recursive: []const Program.RecursiveRoot) Error!void {
+        const nodes = c.nodes.items.len;
+        const roots = nodes + c.dynamic_names.count(); // the search for a `$recursiveAnchor`
+        const total = roots + 1;
+        const edges = try c.arena.alloc(std.ArrayList(u32), total);
+        @memset(edges, .empty);
+        var applied: std.ArrayList(Node) = .empty;
+        for (c.nodes.items, edges[0..nodes]) |info, *out| for (c.instructions.items[info.first..][0..info.count]) |ins| {
+            applied.clearRetainingCapacity();
+            try ins.op.inPlace(&applied, c.arena);
+            for (applied.items) |n| try out.append(c.arena, n.raw());
+            switch (ins.op) {
+                .dynamic_ref => |dr| if (dr.anchor) |name| try out.append(c.arena, @intCast(nodes + c.dynamic_names.getIndex(name).?)), // `dynamicRef` put it there
+                .recursive_ref => |rr| if (rr.anchored) try out.append(c.arena, @intCast(roots)),
+                else => {},
+            }
+        };
+        for (dynamic) |anchor| if (c.dynamic_names.getIndex(anchor.name)) |i| try edges[nodes + i].append(c.arena, anchor.node.raw());
+        for (recursive) |root| try edges[roots].append(c.arena, root.node.raw());
+
         const State = enum(u2) { unseen, open, done };
         const state = try c.arena.alloc(State, total);
         @memset(state, .unseen);
         const chain = try c.arena.alloc(usize, total);
         @memset(chain, 0);
-        const children = try c.arena.alloc([]const Node, total);
-        var scratch: std.ArrayList(Node) = .empty;
-        for (0..total) |i| {
-            try c.inPlace(c.nodeAt(i), &scratch);
-            children[i] = try c.arena.dupe(Node, scratch.items);
-        }
-        const Frame = struct { node: u32, next: usize };
+        const Frame = struct { vertex: u32, next: usize };
         var stack: std.ArrayList(Frame) = .empty;
         for (0..total) |start| {
             if (state[start] != .unseen) continue;
-            try stack.append(c.arena, .{ .node = @intCast(start), .next = 0 });
+            try stack.append(c.arena, .{ .vertex = @intCast(start), .next = 0 });
             state[start] = .open;
             while (stack.items.len > 0) {
                 const top = &stack.items[stack.items.len - 1];
-                const kids = children[top.node];
-                if (top.next < kids.len) {
-                    const child = kids[top.next].raw();
+                const below = edges[top.vertex].items;
+                if (top.next < below.len) {
+                    const child = below[top.next];
                     top.next += 1;
                     switch (state[child]) {
                         .open => {
-                            c.culprit = c.nodeAt(child);
+                            // A search is reached from a node only.
+                            c.culprit = c.nodeAt(if (child < nodes) child else top.vertex);
                             return error.ReferenceCycle;
                         },
                         .done => {},
                         .unseen => {
                             state[child] = .open;
-                            try stack.append(c.arena, .{ .node = child, .next = 0 });
+                            try stack.append(c.arena, .{ .vertex = child, .next = 0 });
                         },
                     }
                     continue;
                 }
                 var longest: usize = 0;
-                for (kids) |k| longest = @max(longest, chain[k.raw()]);
-                chain[top.node] = longest + 1;
-                if (chain[top.node] > c.limits.reference_chain) {
-                    c.culprit = c.nodeAt(top.node);
+                for (below) |child| longest = @max(longest, chain[child]);
+                // A search applies nothing itself.
+                chain[top.vertex] = if (top.vertex < nodes) longest + 1 else longest;
+                if (chain[top.vertex] > c.limits.reference_chain) {
+                    c.culprit = c.nodeAt(top.vertex);
                     return error.TooLarge;
                 }
-                state[top.node] = .done;
+                state[top.vertex] = .done;
                 _ = stack.pop();
             }
         }

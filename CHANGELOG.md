@@ -59,6 +59,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not the draft of `Options.dialect` or of the schema that refers to it.
 - A meta-schema whose `$schema` names itself, or one that names it, is `error.Invalid` after one
   load of each.
+- A schema of many `$dynamicRef`s or `$recursiveRef`s, and many schemas they could land on, is
+  checked for reference cycles in time and memory in proportion to it.
 
 ## [0.1.3] - 2026-12-22
 

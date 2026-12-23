@@ -223,6 +223,25 @@ test "the base URIs and the locations of downgraded keywords a schema holds are 
     }
 }
 
+test "searching references are checked for cycles in memory in proportion to the schema" {
+    const a = testing.allocator;
+    const room = try a.alloc(u8, 32 << 20);
+    defer a.free(room);
+    // 4000 references that search for one name, and 4000 resources they could
+    // land on: written out, a pair for each would take 64 MiB.
+    const count = 4000;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    try text.appendSlice(a, "{\"$id\": \"http://e.com/\", \"$dynamicAnchor\": \"m\", \"prefixItems\": [true");
+    for (0..count) |_| try text.appendSlice(a, ", {\"$dynamicRef\": \"#m\"}");
+    try text.appendSlice(a, "], \"$defs\": {\"d\": true");
+    for (0..count) |i| try text.print(a, ", \"d{d}\": {{\"$id\": \"{d}\", \"$dynamicAnchor\": \"m\"}}", .{ i, i });
+    try text.appendSlice(a, "}}");
+    var fixed: std.heap.FixedBufferAllocator = .init(room);
+    var s = try compile(fixed.allocator(), testing.io, strand.json, text.items, .{});
+    s.deinit();
+}
+
 test "a schema outlives the document it was compiled from" {
     const text = "{\"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"], \"additionalProperties\": false}";
     var s = made: {

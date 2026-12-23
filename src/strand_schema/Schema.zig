@@ -563,6 +563,25 @@ test "a validation checks for cancellation once per MiB, and a cancel stops it m
     try expect.equal(6, fio.count(.checkCancel));
 }
 
+test "integers in binary count as read, so a validation of many is checked for cancellation" {
+    const shakedown = @import("shakedown");
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"items\": {\"type\": \"integer\"}}", .{});
+    defer s.deinit();
+    // 60,000 times 2^64 - 1: 20 digits each, over a MiB together.
+    const count = 60_000;
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(testing.allocator);
+    try bytes.appendSlice(testing.allocator, &.{ 0x99, count >> 8, count & 0xff });
+    for (0..count) |_| try bytes.appendSlice(testing.allocator, "\x1b\xff\xff\xff\xff\xff\xff\xff\xff");
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const fio = try shakedown.FaultIo.init(testing.allocator, testing.io, .{ .plan = &.{
+        .{ .at = .{ .nth = .{ .call = .checkCancel, .n = 1 } }, .fault = .cancel },
+    } });
+    defer fio.deinit();
+    try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.cbor, bytes.items, .{}));
+}
+
 test "the digits of a power of two count as read, so a validation of many is checked for cancellation" {
     const shakedown = @import("shakedown");
     var s = try compile(testing.allocator, testing.io, strand.json, "{\"items\": {\"type\": \"number\"}}", .{});

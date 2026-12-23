@@ -36,6 +36,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `const`, `enum` and `uniqueItems` compare a value that holds a number in CBOR and MessagePack,
   which was `error.UnexpectedType`, and a schema in either format may hold numbers, which was
   `error.Invalid`.
+- The integers of a CBOR or MessagePack instance count as read, so a long array of them is
+  checked for cancellation once per MiB like any other.
 
 ## [0.1.3] - 2026-12-22
 

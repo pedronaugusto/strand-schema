@@ -415,8 +415,8 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
             try scalar(e, at, .number, .{ .number = text });
         },
         .floating => {
-            // A format's binary float (TOML's, CBOR's): its exact decimal
-            // value, which a double's shortest spelling reads back as.
+            // A format's binary float (CBOR's, MessagePack's): the shortest
+            // spelling that reads back as it.
             const f = try access.read(f64);
             if (!std.math.isFinite(f)) return error.UnsupportedValue;
             const text = try e.scratch.print("{e}", .{f});
@@ -426,6 +426,7 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
         .integer => {
             const n = try access.read(i128);
             const text = try e.scratch.print("{d}", .{n});
+            try e.consumed(text.len);
             try scalar(e, at, .number, .{ .number = text });
         },
         .text => {

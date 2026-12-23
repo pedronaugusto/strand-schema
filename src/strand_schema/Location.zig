@@ -16,14 +16,12 @@ steps: aegis.bounded.Array(Step, max_steps) = .init,
 
 /// Descend one step; `error.TooDeep` past `max_steps`.
 pub fn push(l: *Location, step: Step) error{TooDeep}!void {
-    var s = step;
-    l.steps.append(&s) catch return error.TooDeep;
+    l.steps.append(step) catch return error.TooDeep;
 }
 
 /// Back up one step.
 pub fn pop(l: *Location) void {
-    var last: Step = undefined;
-    l.steps.pop(&last) catch aegis.assert.never("a step is popped only after one is pushed");
+    _ = l.steps.pop() orelse aegis.assert.never("a step is popped only after one is pushed");
 }
 
 /// The pointer: `` for the whole document, `/a/0/b~1c` for a step under it.

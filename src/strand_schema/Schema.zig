@@ -74,7 +74,9 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// Whether `instance`, in `Format`, is valid: streamed through the program
 /// with no tree, its slots and state from `scratch` (an arena per
 /// validation is the expected use), within `limits`: what the values open at
-/// once need, however many are read. `io` keys
+/// once need, however many are read. The text strand decodes (a string with
+/// escapes) and the values `const`, `enum` and `uniqueItems` compare stay there
+/// too, within strand's own limit on what a parse allocates. `io` keys
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
 /// `false`; an error is a malformed instance, a limit, or memory.

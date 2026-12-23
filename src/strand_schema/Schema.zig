@@ -73,7 +73,8 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 
 /// Whether `instance`, in `Format`, is valid: streamed through the program
 /// with no tree, its slots and state from `scratch` (an arena per
-/// validation is the expected use), within `limits`. `io` keys
+/// validation is the expected use), within `limits`: what the values open at
+/// once need, however many are read. `io` keys
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
 /// `false`; an error is a malformed instance, a limit, or memory.
@@ -91,22 +92,20 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
     if (options.downgraded) |out| out.* = &.{};
     var e: evaluate.Evaluator = .{ .program = &s.program, .scratch = scratch, .limits = s.limits, .hash_key = undefined, .collect = options.errors != null, .io = io };
     io.random(&e.hash_key);
-    const at = e.open(&.{.{ .node = s.program.root, .scope = null }}) catch |err| {
-        aegis.assert.invariant(e.state == 0, "no state is charged before the instance is read");
-        return err;
-    };
+    const at = try e.begin();
     // Every slot and byte of state charged is given back, whatever ended
     // the validation: the recount.
     defer {
         e.close(at);
-        aegis.assert.invariant(e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
+        aegis.assert.invariant(e.depth == 0 and e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
     }
+    try e.open(at, &.{.{ .node = s.program.root, .scope = null }});
     var parsing: Format.ParseOptions = .{};
     parsing.limits.depth = s.limits.depth;
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
         const whole = try Format.parseLeaky(strand.json.Value, scratch, instance, parsing);
-        at.encoding = try evaluate.encodingOf(&e, whole);
+        at.encoding = try evaluate.encodingOf(&e, at, whole);
     }
     const read: evaluate.Read = .{ .e = &e, .at = at };
     try Format.parseLeakySeeded(read, scratch, instance, parsing);
@@ -539,6 +538,31 @@ test "a schema only a pointer reaches sits where it is, and its identifiers name
         defer searching.deinit();
         try testing.expect(try searching.validate(testing.io, a, strand.json, "{\"child\": {}}", .{}));
         try testing.expect(!try searching.validate(testing.io, a, strand.json, "{\"child\": {\"n\": \"x\"}}", .{}));
+    }
+}
+
+test "a validation holds what the values open at once need, however many it reads" {
+    const a = testing.allocator;
+    const room = try a.alloc(u8, 1 << 20);
+    defer a.free(room);
+    // 100,000 of each: a hundred bytes kept for each would take ten times the
+    // room there is.
+    for ([_][2][]const u8{
+        .{ "{\"items\": {\"type\": \"integer\", \"minimum\": 0, \"multipleOf\": 0.5}}", "7" },
+        .{ "{\"items\": {\"anyOf\": [{\"type\": \"null\"}, {\"$ref\": \"#/$defs/p\"}]}, \"$defs\": {\"p\": {\"properties\": {\"a\": {\"type\": \"integer\"}}, \"required\": [\"a\"], \"propertyNames\": {\"maxLength\": 1}}}}", "{\"a\":1}" },
+    }) |case| {
+        errdefer std.debug.print("schema {s}\n", .{case[0]});
+        var s = try compile(a, testing.io, strand.json, case[0], .{});
+        defer s.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(a);
+        for (0..100_000) |i| {
+            try text.append(a, if (i == 0) '[' else ',');
+            try text.appendSlice(a, case[1]);
+        }
+        try text.append(a, ']');
+        var fixed: std.heap.FixedBufferAllocator = .init(room);
+        try testing.expect(try s.validate(testing.io, fixed.allocator(), strand.json, text.items, .{}));
     }
 }
 

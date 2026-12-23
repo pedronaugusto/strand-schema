@@ -65,6 +65,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checked for reference cycles in time and memory in proportion to it.
 - Under `.unsupported_pattern = .downgrade`, `unevaluatedProperties` refuses no member a
   downgraded `patternProperties` may match.
+- `Schema.validate` holds in its scratch what the values open at once need, their slots and the
+  state `Limits.state` bounds, and uses it again for the values after them.
 
 ## [0.1.3] - 2026-12-22
 

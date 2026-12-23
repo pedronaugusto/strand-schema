@@ -6,9 +6,10 @@
 //! scalar is checked by every slot; a container's members and items are
 //! each read once, against the schemas its slots apply to them; and at the
 //! value's end each slot's outcome is settled from its checks and its
-//! children's, the deepest first. Memory is the slots of the values open at
-//! once, bounded by `Limits.frames`; per object a bit for each name its
-//! schemas mention; and, charged to `Limits.state`, where a keyword needs it:
+//! children's, the deepest first. Memory is that of the values open at once:
+//! each has a level of its own, given back and used again for the next value
+//! as deep. It is their slots, bounded by `Limits.frames`; per object a bit for
+//! each name its schemas mention; and, charged to `Limits.state`, where a keyword needs it:
 //! a bit per member or item for `unevaluatedProperties` and
 //! `unevaluatedItems`, and a keyed hash per item for `uniqueItems`. A
 //! value's canonical encoding, for `const`, `enum` and `uniqueItems`, is the
@@ -78,11 +79,16 @@ pub const Record = struct {
 /// key its `uniqueItems` hashes take.
 pub const Evaluator = struct {
     program: *const Program,
+    /// Where the levels are, and what is kept past the value it was made for.
     scratch: std.mem.Allocator,
     limits: Limits,
     /// Keys `uniqueItems`' hashes, from the validation's `Io`, so an instance
     /// cannot be built to make them collide.
     hash_key: [16]u8,
+    /// The memory of each value open now, by its depth, the first `depth` of
+    /// them in use.
+    levels: std.ArrayList(*Level) = .empty,
+    depth: usize = 0,
     /// Slots open now, across every value being read.
     frames: usize = 0,
     /// Bytes of per-container state held now.
@@ -107,20 +113,32 @@ pub const Evaluator = struct {
     /// into `Program.downgrades`.
     passed: std.array_hash_map.Auto(u32, void) = .empty,
 
-    /// The slots for `roots` at one location: each root and, below it, what
-    /// it applies in place.
-    pub fn open(e: *Evaluator, roots: []const Root) Error!*Location {
-        const at = try e.scratch.create(Location);
-        at.* = .{};
-        // A failed opening gives back the slots it made.
-        errdefer e.frames -= at.slots.items.len;
-        for (roots) |root| try at.roots.append(e.scratch, try e.expand(at, root.node, root.scope, root.path));
+    const Level = struct { arena: std.heap.ArenaAllocator, at: Location };
+
+    /// The next value's location, with no slot yet, and its memory: what was
+    /// held for the last value as deep is gone.
+    pub fn begin(e: *Evaluator) Error!*Location {
+        if (e.depth == e.levels.items.len) {
+            const made = try e.scratch.create(Level);
+            made.arena = .init(e.scratch);
+            try e.levels.append(e.scratch, made);
+        }
+        const level = e.levels.items[e.depth];
+        _ = level.arena.reset(.retain_capacity); // false where it kept less than it could
+        level.at = .{ .memory = level.arena.allocator() };
+        e.depth += 1;
+        return &level.at;
+    }
+
+    /// The slots for `roots` at `at`: each root and, below it, what it
+    /// applies in place.
+    pub fn open(e: *Evaluator, at: *Location, roots: []const Root) Error!void {
+        for (roots) |root| try at.roots.append(at.memory, try e.expand(at, root.node, root.scope, root.path));
         for (at.slots.items) |slot| for (e.program.instructionsOf(slot.node)) |ins| switch (ins.op) {
             .unevaluated_items, .unevaluated_properties => at.tracking = true,
             .unique_items => at.unique = true,
             else => {},
         };
-        return at;
     }
 
     /// Makes the slot for `n` and, after it, the slots of what it applies
@@ -132,9 +150,9 @@ pub const Evaluator = struct {
         const index: u32 = @intCast(at.slots.items.len);
         const info = e.program.node(n);
         // Entering a resource adds it to the dynamic scope.
-        const scope: *const Scope = if (outer) |o| (if (std.mem.eql(u8, o.base, info.base)) o else try e.enter(info.base, o)) else try e.enter(info.base, null);
-        try at.slots.append(e.scratch, .{ .node = n, .ok = info.verdict != .none, .links = @intCast(at.links.items.len), .scope = scope, .path = path });
-        // Counted once it exists, so a failed opening gives back exactly it.
+        const scope: *const Scope = if (outer) |o| (if (std.mem.eql(u8, o.base, info.base)) o else try enter(at, info.base, o)) else try enter(at, info.base, null);
+        try at.slots.append(at.memory, .{ .node = n, .ok = info.verdict != .none, .links = @intCast(at.links.items.len), .scope = scope, .path = path });
+        // Counted once it exists, so `close` gives back exactly the slots there are.
         e.frames += 1;
         for (info.downgraded) |d| try e.passed.put(e.scratch, d, {});
         if (info.verdict != .keywords) {
@@ -142,20 +160,20 @@ pub const Evaluator = struct {
             return index;
         }
         var children: std.ArrayList(Node) = .empty;
-        defer children.deinit(e.scratch);
+        defer children.deinit(at.memory);
         var paths: std.ArrayList([]const u8) = .empty;
-        defer paths.deinit(e.scratch);
+        defer paths.deinit(at.memory);
         for (e.program.instructionsOf(n)) |ins| {
             const before = children.items.len;
             switch (ins.op) {
-                .dynamic_ref => |d| try children.append(e.scratch, if (d.anchor) |name| e.dynamicTarget(scope, name) orelse d.node else d.node),
-                .recursive_ref => |r| try children.append(e.scratch, if (r.anchored) e.recursiveTarget(scope) orelse r.node else r.node),
-                else => try ins.op.inPlace(&children, e.scratch),
+                .dynamic_ref => |d| try children.append(at.memory, if (d.anchor) |name| e.dynamicTarget(scope, name) orelse d.node else d.node),
+                .recursive_ref => |r| try children.append(at.memory, if (r.anchored) e.recursiveTarget(scope) orelse r.node else r.node),
+                else => try ins.op.inPlace(&children, at.memory),
             }
-            if (e.collect) try inPlacePaths(e, path, ins, children.items.len - before, &paths);
+            if (e.collect) try inPlacePaths(at, path, ins, children.items.len - before, &paths);
         }
         const start = at.links.items.len;
-        try at.links.appendNTimes(e.scratch, 0, children.items.len);
+        try at.links.appendNTimes(at.memory, 0, children.items.len);
         for (children.items, 0..) |c, k| {
             const slot = try e.expand(at, c, scope, if (e.collect) paths.items[k] else "");
             at.links.items[start + k] = slot;
@@ -163,8 +181,8 @@ pub const Evaluator = struct {
         return index;
     }
 
-    fn enter(e: *Evaluator, base: []const u8, outer: ?*const Scope) Error!*const Scope {
-        const scope = try e.scratch.create(Scope);
+    fn enter(at: *Location, base: []const u8, outer: ?*const Scope) Error!*const Scope {
+        const scope = try at.memory.create(Scope);
         scope.* = .{ .base = base, .outer = outer };
         return scope;
     }
@@ -214,7 +232,7 @@ pub const Evaluator = struct {
             .absolute_keyword_location = try info.place.absolute(e.scratch, info.base, if (keyword) |k| k.name() else null),
             .message = why,
         });
-        try s.errors.append(e.scratch, @intCast(e.records.items.len - 1));
+        try s.errors.append(at.memory, @intCast(e.records.items.len - 1));
     }
 
     /// Counts `bytes` of instance read, and once per MiB checks whether the
@@ -242,8 +260,11 @@ pub const Evaluator = struct {
         at.charged += bytes;
     }
 
-    /// Closes `at`: its slots are no longer open.
+    /// Closes `at`, the last value begun: its slots are no longer open, and
+    /// its memory is the next one's.
     pub fn close(e: *Evaluator, at: *Location) void {
+        e.depth -= 1;
+        aegis.assert.invariant(at == &e.levels.items[e.depth].at, "values close in the order they were begun, the last first");
         e.frames -= at.slots.items.len;
         e.state -= at.charged;
     }
@@ -251,6 +272,8 @@ pub const Evaluator = struct {
 
 /// The slots at one location, and what the value read there has settled.
 pub const Location = struct {
+    /// What is held for the value, until the next one as deep begins.
+    memory: std.mem.Allocator,
     slots: std.ArrayList(Slot) = .empty,
     /// Each slot's in-place children, in its instructions' order.
     links: std.ArrayList(u32) = .empty,
@@ -324,33 +347,34 @@ pub const Slot = struct {
 
 /// The keyword locations of the slots `ins` applies in place, `count` of
 /// them, below `path`.
-fn inPlacePaths(e: *Evaluator, path: []const u8, ins: Program.Instruction, count: usize, out: *std.ArrayList([]const u8)) Error!void {
+fn inPlacePaths(at: *const Location, path: []const u8, ins: Program.Instruction, count: usize, out: *std.ArrayList([]const u8)) Error!void {
     const name = ins.keyword.name();
     switch (ins.op) {
-        .all_of, .any_of, .one_of => for (0..count) |k| try out.append(e.scratch, try e.scratch.print("{s}/{s}/{d}", .{ path, name, k })),
+        .all_of, .any_of, .one_of => for (0..count) |k| try out.append(at.memory, try at.memory.print("{s}/{s}/{d}", .{ path, name, k })),
         .conditional => |c| {
-            try out.append(e.scratch, try e.scratch.print("{s}/if", .{path}));
-            if (c.then != null) try out.append(e.scratch, try e.scratch.print("{s}/then", .{path}));
-            if (c.@"else" != null) try out.append(e.scratch, try e.scratch.print("{s}/else", .{path}));
+            try out.append(at.memory, try at.memory.print("{s}/if", .{path}));
+            if (c.then != null) try out.append(at.memory, try at.memory.print("{s}/then", .{path}));
+            if (c.@"else" != null) try out.append(at.memory, try at.memory.print("{s}/else", .{path}));
         },
-        .dependent_schemas => |deps| for (deps) |dep| try out.append(e.scratch, try below(e, path, name, dep.name)),
-        else => for (0..count) |_| try out.append(e.scratch, try e.scratch.print("{s}/{s}", .{ path, name })),
+        .dependent_schemas => |deps| for (deps) |dep| try out.append(at.memory, try below(at, path, name, dep.name)),
+        else => for (0..count) |_| try out.append(at.memory, try at.memory.print("{s}/{s}", .{ path, name })),
     }
 }
 
 /// `path/keyword/token`, the token escaped as a JSON Pointer's.
-fn below(e: *Evaluator, path: []const u8, keyword: []const u8, token: []const u8) Error![]const u8 {
-    var out: std.Io.Writer.Allocating = .init(e.scratch);
+fn below(at: *const Location, path: []const u8, keyword: []const u8, token: []const u8) Error![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(at.memory);
     out.writer.print("{s}/{s}/", .{ path, keyword }) catch return error.OutOfMemory;
     Pointer.writeToken(&out.writer, token) catch return error.OutOfMemory;
     return out.written();
 }
 
-/// A child's keyword location, collecting; empty otherwise.
-fn childPath(e: *Evaluator, s: *const Slot, ins: Program.Instruction, token: ?[]const u8) Error![]const u8 {
+/// The keyword location of a slot of `inner`, a child's, collecting; empty
+/// otherwise.
+fn childPath(e: *Evaluator, inner: *const Location, s: *const Slot, ins: Program.Instruction, token: ?[]const u8) Error![]const u8 {
     if (!e.collect) return "";
-    if (token) |t| return below(e, s.path, ins.keyword.name(), t);
-    return e.scratch.print("{s}/{s}", .{ s.path, ins.keyword.name() });
+    if (token) |t| return below(inner, s.path, ins.keyword.name(), t);
+    return inner.memory.print("{s}/{s}", .{ s.path, ins.keyword.name() });
 }
 
 /// Why an instruction failed, in a few words.
@@ -423,13 +447,13 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
             // spelling that reads back as it.
             const f = try access.read(f64);
             if (!std.math.isFinite(f)) return error.UnsupportedValue;
-            const text = try e.scratch.print("{e}", .{f});
+            const text = try at.memory.print("{e}", .{f});
             try e.consumed(text.len);
             try scalar(e, at, .number, .{ .number = text });
         },
         .integer => {
             const n = try access.read(i128);
-            const text = try e.scratch.print("{d}", .{n});
+            const text = try at.memory.print("{d}", .{n});
             try e.consumed(text.len);
             try scalar(e, at, .number, .{ .number = text });
         },
@@ -473,9 +497,9 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
 
 /// A scalar's checks, in every slot.
 fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
-    if (at.wantsEncoding(e.program)) at.encoding = try encodingOf(e, value);
-    const digits: []u8 = if (value == .number) try e.scratch.alloc(u8, Decimal.room(value.number, e.limits.exponent)) else &.{};
-    defer e.scratch.free(digits);
+    if (at.wantsEncoding(e.program)) at.encoding = try encodingOf(e, at, value);
+    const digits: []u8 = if (value == .number) try at.memory.alloc(u8, Decimal.room(value.number, e.limits.exponent)) else &.{};
+    defer at.memory.free(digits);
     var number: ?Decimal = null;
     if (value == .number) {
         // A power of two (`0x1p4000`) has far more digits than its spelling:
@@ -492,11 +516,11 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
                 .exclusive_minimum => |m| if (number) |n| n.order(m) == .gt else true,
                 .maximum => |m| if (number) |n| n.order(m) != .gt else true,
                 .exclusive_maximum => |m| if (number) |n| n.order(m) == .lt else true,
-                .multiple_of => |m| if (number) |n| try n.multipleOf(m, e.scratch) else true,
+                .multiple_of => |m| if (number) |n| try n.multipleOf(m, at.memory) else true,
                 .min_length => |m| if (value == .string) codePoints(value.string) >= m else true,
                 .max_length => |m| if (value == .string) codePoints(value.string) <= m else true,
                 .pattern => |re| if (value == .string) try e.matches(re, value.string) else true,
-                .format => |format| if (value == .string) try formats.check(e.scratch, format, value.string) else true,
+                .format => |format| if (value == .string) try formats.check(at.memory, format, value.string) else true,
                 else => true,
             };
             if (!pass) {
@@ -554,16 +578,16 @@ fn prepareObject(e: *Evaluator, at: *Location) Error!void {
         if (e.program.node(s.node).verdict != .keywords) continue;
         var names: std.ArrayList([]const u8) = .empty;
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
-            .required => |list| try names.appendSlice(e.scratch, list),
+            .required => |list| try names.appendSlice(at.memory, list),
             .dependent_required => |deps| for (deps) |dep| {
-                try names.append(e.scratch, dep.name);
-                try names.appendSlice(e.scratch, dep.required);
+                try names.append(at.memory, dep.name);
+                try names.appendSlice(at.memory, dep.required);
             },
-            .dependent_schemas => |deps| for (deps) |dep| try names.append(e.scratch, dep.name),
+            .dependent_schemas => |deps| for (deps) |dep| try names.append(at.memory, dep.name),
             else => {},
         };
         s.names = names.items;
-        s.seen = try e.scratch.alloc(bool, names.items.len);
+        s.seen = try at.memory.alloc(bool, names.items.len);
         @memset(s.seen, false);
     }
 }
@@ -592,8 +616,8 @@ fn track(e: *Evaluator, at: *Location, index: u64) Error!void {
     if (!at.tracking) return;
     const len: usize = @intCast(index + 1);
     for (at.slots.items) |*s| {
-        try s.evaluated.resize(e.scratch, len, false);
-        try s.unevaluated_valid.resize(e.scratch, len, false);
+        try s.evaluated.resize(at.memory, len, false);
+        try s.unevaluated_valid.resize(at.memory, len, false);
     }
     // Two bits a slot, rounded up a byte a member.
     const bytes = at.slots.items.len / 4 + 1;
@@ -604,6 +628,8 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
     markSeen(at, key);
     const index = if (at.slots.items.len > 0) at.slots.items[0].count else 0;
     try track(e, at, index);
+    const inner = try e.begin();
+    defer e.close(inner);
     var roots: std.ArrayList(Root) = .empty;
     var owners: std.ArrayList(Owner) = .empty;
     for (at.slots.items, 0..) |*s, si| {
@@ -612,12 +638,12 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
         const slot: u32 = @intCast(si);
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
             .properties => |props| for (props) |prop| if (std.mem.eql(u8, prop.name, key)) {
-                try roots.append(e.scratch, .{ .node = prop.node, .scope = s.scope, .path = try childPath(e, s, ins, prop.name) });
-                try owners.append(e.scratch, .{ .slot = slot, .kind = .all });
+                try roots.append(inner.memory, .{ .node = prop.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, prop.name) });
+                try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .pattern_properties => |list| for (list) |entry| if (try e.matches(entry.pattern, key)) {
-                try roots.append(e.scratch, .{ .node = entry.node, .scope = s.scope, .path = if (e.collect) try below(e, s.path, ins.keyword.name(), entry.source) else "" });
-                try owners.append(e.scratch, .{ .slot = slot, .kind = .all });
+                try roots.append(inner.memory, .{ .node = entry.node, .scope = s.scope, .path = if (e.collect) try below(inner, s.path, ins.keyword.name(), entry.source) else "" });
+                try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .evaluates_every_member => if (at.tracking) s.evaluated.set(@intCast(index)),
             .additional_properties => |ap| {
@@ -629,13 +655,13 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
                     break;
                 };
                 if (!named) {
-                    try roots.append(e.scratch, .{ .node = ap.node, .scope = s.scope, .path = try childPath(e, s, ins, null) });
-                    try owners.append(e.scratch, .{ .slot = slot, .kind = .all });
+                    try roots.append(inner.memory, .{ .node = ap.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                    try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
                 }
             },
             .unevaluated_properties => |n| {
-                try roots.append(e.scratch, .{ .node = n, .scope = s.scope, .path = try childPath(e, s, ins, null) });
-                try owners.append(e.scratch, .{ .slot = slot, .kind = .unevaluated });
+                try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try owners.append(inner.memory, .{ .slot = slot, .kind = .unevaluated });
             },
             .property_names => |n| if (!try nameValid(e, n, s.scope, key)) {
                 try e.fail(at, slot, ins.keyword, message(ins.op));
@@ -645,13 +671,14 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
     }
     if (e.collect) try e.instance.push(.{ .name = key });
     defer if (e.collect) e.instance.pop();
-    try child(e, at, compound, roots.items, owners.items, index, null);
+    try child(e, at, inner, compound, roots.items, owners.items, index, null);
 }
 
 /// Whether `key`, as a string instance, is valid against `n`.
 fn nameValid(e: *Evaluator, n: Node, scope: ?*const Scope, key: []const u8) Error!bool {
-    const at = try e.open(&.{.{ .node = n, .scope = scope }});
+    const at = try e.begin();
     defer e.close(at);
+    try e.open(at, &.{.{ .node = n, .scope = scope }});
     try scalar(e, at, .string, .{ .string = key });
     try settle(e, at);
     return at.outcome(0);
@@ -659,6 +686,8 @@ fn nameValid(e: *Evaluator, n: Node, scope: ?*const Scope, key: []const u8) Erro
 
 fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
     try track(e, at, i);
+    const inner = try e.begin();
+    defer e.close(inner);
     var roots: std.ArrayList(Root) = .empty;
     var owners: std.ArrayList(Owner) = .empty;
     var position: [24]u8 = undefined;
@@ -668,54 +697,53 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
         const slot: u32 = @intCast(si);
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
             .prefix_items => |nodes| if (i < nodes.len) {
-                try roots.append(e.scratch, .{ .node = nodes[@intCast(i)], .scope = s.scope, .path = try childPath(e, s, ins, token) });
-                try owners.append(e.scratch, .{ .slot = slot, .kind = .all });
+                try roots.append(inner.memory, .{ .node = nodes[@intCast(i)], .scope = s.scope, .path = try childPath(e, inner, s, ins, token) });
+                try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .items => |it| if (i >= it.from) {
-                try roots.append(e.scratch, .{ .node = it.node, .scope = s.scope, .path = try childPath(e, s, ins, null) });
-                try owners.append(e.scratch, .{ .slot = slot, .kind = .all });
+                try roots.append(inner.memory, .{ .node = it.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .contains => |ct| {
-                try roots.append(e.scratch, .{ .node = ct.node, .scope = s.scope, .path = try childPath(e, s, ins, null) });
-                try owners.append(e.scratch, .{ .slot = slot, .kind = .contains, .evaluates = ct.evaluates });
+                try roots.append(inner.memory, .{ .node = ct.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try owners.append(inner.memory, .{ .slot = slot, .kind = .contains, .evaluates = ct.evaluates });
             },
             .unevaluated_items => |n| {
-                try roots.append(e.scratch, .{ .node = n, .scope = s.scope, .path = try childPath(e, s, ins, null) });
-                try owners.append(e.scratch, .{ .slot = slot, .kind = .unevaluated });
+                try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, null) });
+                try owners.append(inner.memory, .{ .slot = slot, .kind = .unevaluated });
             },
             else => {},
         };
     }
     if (e.collect) try e.instance.push(.{ .index = @intCast(i) });
     defer if (e.collect) e.instance.pop();
-    if (!at.unique) return child(e, at, compound, roots.items, owners.items, i, null);
+    if (!at.unique) return child(e, at, inner, compound, roots.items, owners.items, i, null);
     // `uniqueItems`: the item read whole once for its encoding and its keyed
     // hash; equal hashes compare encodings, the earlier item read again.
     const held = try compound.hold();
-    const encoding = try encodeHeld(e, compound, held);
+    const encoding = try encodeHeld(e, inner, compound, held);
     const hash = std.crypto.auth.siphash.SipHash128(1, 3).toInt(encoding, &e.hash_key);
     for (at.hashes.items) |earlier| if (earlier.hash == hash and !at.duplicate) {
-        const other = try encodeHeld(e, compound, .{ .start = earlier.start, .end = earlier.end });
+        const other = try encodeHeld(e, inner, compound, .{ .start = earlier.start, .end = earlier.end });
         if (std.mem.eql(u8, other, encoding)) at.duplicate = true;
     };
     try e.charge(at, @sizeOf(Location.Hashed));
-    try at.hashes.append(e.scratch, .{ .hash = hash, .start = held.start, .end = held.end });
-    try child(e, at, compound, roots.items, owners.items, i, .{ .start = held.start, .end = held.end, .encoding = encoding });
+    try at.hashes.append(at.memory, .{ .hash = hash, .start = held.start, .end = held.end });
+    try child(e, at, inner, compound, roots.items, owners.items, i, .{ .start = held.start, .end = held.end, .encoding = encoding });
 }
 
-/// A held value's canonical encoding.
-fn encodeHeld(e: *Evaluator, compound: anytype, held: anytype) ![]const u8 {
+/// A held value's canonical encoding, in `at`'s memory.
+fn encodeHeld(e: *Evaluator, at: *const Location, compound: anytype, held: anytype) ![]const u8 {
     const whole = try compound.readHeld(Value, .{ .start = held.start, .end = held.end });
-    return encodingOf(e, whole);
+    return encodingOf(e, at, whole);
 }
 
-/// `value`'s canonical encoding, on the validation's scratch. It is held, so
-/// the digits its numbers have past their spelling are bounded over the whole
+/// `value`'s canonical encoding, in `at`'s memory. It is held, so the digits its numbers have past their spelling are bounded over the whole
 /// validation, and it counts as read: many are canceled as soon as text is.
-pub fn encodingOf(e: *Evaluator, value: Value) Error![]const u8 {
+pub fn encodingOf(e: *Evaluator, at: *const Location, value: Value) Error![]const u8 {
     e.expanded +|= canonical.expansion(value, e.limits.exponent);
     if (aegis.units.Bytes(usize).fromRaw(e.expanded).compare(e.limits.state) == .gt) return error.TooLarge;
-    const encoding = canonical.encodeAlloc(e.scratch, value, e.limits.exponent) catch |err| return unread(err);
+    const encoding = canonical.encodeAlloc(at.memory, value, e.limits.exponent) catch |err| return unread(err);
     try e.consumed(encoding.len);
     return encoding;
 }
@@ -734,16 +762,15 @@ fn unread(err: canonical.Error) Error {
 /// lies.
 const Held = struct { start: usize, end: usize, encoding: []const u8 };
 
-/// Reads the next member's or item's value against `roots`, each outcome
-/// to its owner; `held`, a value already passed over, is read from where it
+/// Reads the next member's or item's value at `inner` against `roots`, each
+/// outcome to its owner; `held`, a value already passed over, is read from where it
 /// lies.
-fn child(e: *Evaluator, at: *Location, compound: anytype, roots: []const Root, owners: []const Owner, index: u64, held: ?Held) !void {
+fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, roots: []const Root, owners: []const Owner, index: u64, held: ?Held) !void {
     if (roots.len == 0) {
         if (held == null) _ = try compound.hold();
         return;
     }
-    const inner = try e.open(roots);
-    defer e.close(inner);
+    try e.open(inner, roots);
     if (held) |h| {
         if (inner.wantsEncoding(e.program)) inner.encoding = h.encoding;
         try compound.readHeldSeed(Read{ .e = e, .at = inner }, .{ .start = h.start, .end = h.end });
@@ -751,7 +778,7 @@ fn child(e: *Evaluator, at: *Location, compound: anytype, roots: []const Root, o
         // A container's `const` or `enum`: the value is read whole once for
         // its encoding, then streamed for everything else.
         const passed = try compound.hold();
-        inner.encoding = try encodeHeld(e, compound, passed);
+        inner.encoding = try encodeHeld(e, inner, compound, passed);
         try compound.readHeldSeed(Read{ .e = e, .at = inner }, passed);
     } else {
         try compound.elementSeed(Read{ .e = e, .at = inner });
@@ -764,7 +791,7 @@ fn child(e: *Evaluator, at: *Location, compound: anytype, roots: []const Root, o
             .all => {
                 if (!valid) {
                     s.ok = false;
-                    if (e.collect) try s.errors.appendSlice(e.scratch, inner.slots.items[inner.roots.items[k]].errors.items);
+                    if (e.collect) try s.errors.appendSlice(at.memory, inner.slots.items[inner.roots.items[k]].errors.items);
                 }
                 if (at.tracking) s.evaluated.set(j);
             },
@@ -911,7 +938,7 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
 fn adopt(e: *Evaluator, at: *Location, index: u32, link: u32) Error!void {
     const s = &at.slots.items[index];
     s.ok = false;
-    if (e.collect) try s.errors.appendSlice(e.scratch, at.slots.items[at.links.items[link]].errors.items);
+    if (e.collect) try s.errors.appendSlice(at.memory, at.slots.items[at.links.items[link]].errors.items);
 }
 
 /// Whether the child at `link` passed; if so, where tracked, its evaluated

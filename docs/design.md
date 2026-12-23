@@ -38,7 +38,9 @@ The validator is a seed: `Schema.validate` parses the instance with
 carrying the validation's work, and hands each member and item a seed of its own,
 so one evaluator validates every format whose values can be read again. At each
 value the schemas that apply there are slots, side by side, each settled at the
-value's end from its checks and its children's.
+value's end from its checks and its children's. What is held for a value is given back
+when the next one as deep begins, so a validation's memory is that of the values open at
+once.
 
 Numbers compare as exact decimals, digits and a power of ten, never as doubles. Each is
 read by its value in every spelling its format allows: a sign of either kind, a bare

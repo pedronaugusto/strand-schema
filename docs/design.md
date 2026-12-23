@@ -22,9 +22,7 @@ Out, by decision:
 - Instances in CSV, INI, `.env` and URL-encoded forms: `const`, `enum` and `uniqueItems`
   read a value a second time, which strand's readers of those cannot do.
 - Numbers in a spelling JSON does not have (`0x10`, `.5`, `1_000`): the exact decimals
-  the evaluator compares are read from JSON's grammar, and any other is refused. So is a
-  number of CBOR or MessagePack in a schema, or within a value `const`, `enum` or
-  `uniqueItems` compares: strand's JSON value, which holds one whole, does not read it.
+  the evaluator compares are read from JSON's grammar, and any other is refused.
 - Fetching remote schemas: the caller's loader does it.
 
 `Limits` bound what a hostile schema or instance can buy: the schema's bytes and

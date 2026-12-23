@@ -52,9 +52,9 @@ limits: Limits,
 /// `strand.json.Reading`, `strand.yaml`, `strand.toml`, ...), compiled. The
 /// schema owns what it compiled until `deinit`, a copy of `document` with it:
 /// the caller may free `document` once this returns. `io` is the loader's,
-/// for a remote document. A keyword's number is in JSON's spelling: another
-/// its format allows (`0x10`, `.5`, `1_000`) is `error.Invalid`, as is any
-/// number in `cbor` or `msgpack`.
+/// for a remote document. A keyword's number is in JSON's spelling, or
+/// `cbor`'s or `msgpack`'s own: another a text format allows (`0x10`, `.5`,
+/// `1_000`) is `error.Invalid`.
 pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
     if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
     const arena = try gpa.create(std.heap.ArenaAllocator);
@@ -85,10 +85,8 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// `yaml`, `toml`, `xml`, `cbor` or `msgpack`. The flat text formats (`csv`,
 /// `ini`, `dotenv`, `urlencoded`) cannot, and do not compile here.
 ///
-/// Numbers are read in JSON's spelling: another the format allows (`0x10`,
-/// `.5`, `1_000`) is `error.TooLarge`. `cbor` and `msgpack` hold a number in
-/// binary, and one within a value `const`, `enum` or `uniqueItems` compares
-/// is `error.UnexpectedType`.
+/// Numbers are read in JSON's spelling, or `cbor`'s or `msgpack`'s own:
+/// another a text format allows (`0x10`, `.5`, `1_000`) is `error.TooLarge`.
 pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
     if (options.errors) |out| out.* = &.{};
     if (options.downgraded) |out| out.* = &.{};
@@ -261,6 +259,50 @@ test "every strand format validates one instance alike" {
         try expect.equal(1, errors.len);
         try testing.expectEqualStrings("/report/sky", errors[0].instance_location);
         try testing.expectEqualStrings("/properties/report/properties/sky/enum", errors[0].keyword_location);
+    }
+    // A reading of numbers, valid and then with each of its values wrong, in
+    // every format but XML, whose values are text.
+    const weather =
+        \\{"type": "object", "additionalProperties": false, "properties": {"celsius": {"const": 21.5}, "wind": {"enum": [-3, 12]},
+        \\ "samples": {"uniqueItems": true, "items": {"type": "integer", "minimum": 5, "multipleOf": 5}}}}
+    ;
+    var numbers = try compile(testing.allocator, testing.io, strand.json, weather, .{});
+    defer numbers.deinit();
+    inline for (.{
+        .{ strand.json, "{\"celsius\": 21.5, \"wind\": -3, \"samples\": [5, 10, 300]}", "{\"celsius\": 22.5, \"wind\": -4, \"samples\": [5, 10, 10]}" },
+        .{ strand.json.jsonc, "{\"celsius\": 21.5, \"wind\": -3, \"samples\": [5, 10, 300,],}", "{\"celsius\": 22.5, \"wind\": -4, \"samples\": [5, 10, 10,],}" },
+        .{ strand.json.json5, "{celsius: 21.5, wind: -3, samples: [5, 10, 300]}", "{celsius: 22.5, wind: -4, samples: [5, 10, 10]}" },
+        .{ Lenient, "{\"celsius\": 21.5, \"wind\": -3, \"samples\": [5, 10, 300]}", "{\"celsius\": 22.5, \"wind\": -4, \"samples\": [5, 10, 10]}" },
+        .{ strand.zon, ".{ .celsius = 21.5, .wind = -3, .samples = .{ 5, 10, 300 } }", ".{ .celsius = 22.5, .wind = -4, .samples = .{ 5, 10, 10 } }" },
+        .{ strand.yaml, "celsius: 21.5\nwind: -3\nsamples: [5, 10, 300]\n", "celsius: 22.5\nwind: -4\nsamples: [5, 10, 10]\n" },
+        .{ strand.toml, "celsius = 21.5\nwind = -3\nsamples = [5, 10, 300]\n", "celsius = 22.5\nwind = -4\nsamples = [5, 10, 10]\n" },
+        .{ strand.cbor, "\xa3\x67celsius\xf9\x4d\x60\x64wind\x22\x67samples\x83\x05\x0a\x19\x01\x2c", "\xa3\x67celsius\xf9\x4d\xa0\x64wind\x23\x67samples\x83\x05\x0a\x0a" },
+        .{ strand.msgpack, "\x83\xa7celsius\xca\x41\xac\x00\x00\xa4wind\xfd\xa7samples\x93\x05\x0a\xcd\x01\x2c", "\x83\xa7celsius\xca\x41\xb4\x00\x00\xa4wind\xfc\xa7samples\x93\x05\x0a\x0a" },
+    }) |case| {
+        const Format = case[0];
+        errdefer std.debug.print("format {s}\n", .{@typeName(Format)});
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const a = state.allocator();
+        var errors: []const Record = &.{};
+        try testing.expect(try numbers.validate(testing.io, a, Format, case[1], .{ .errors = &errors }));
+        try testing.expect(!try numbers.validate(testing.io, a, Format, case[2], .{ .errors = &errors }));
+        try expect.equal(3, errors.len);
+        for ([_][]const u8{ "/properties/celsius/const", "/properties/wind/enum", "/properties/samples/uniqueItems" }, errors) |keyword, record|
+            try testing.expectEqualStrings(keyword, record.keyword_location);
+    }
+    // A schema's own numbers, where the format holds them in binary.
+    inline for (.{
+        .{ strand.cbor, "\xa2\x67minimum\xf9\x3e\x00\x64enum\x83\x01\x02\xf9\x41\x00" },
+        .{ strand.msgpack, "\x82\xa7minimum\xca\x3f\xc0\x00\x00\xa4enum\x93\x01\x02\xca\x40\x20\x00\x00" },
+    }) |case| {
+        // {"minimum": 1.5, "enum": [1, 2, 2.5]}
+        var other = try compile(testing.allocator, testing.io, case[0], case[1], .{});
+        defer other.deinit();
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        for ([_]struct { []const u8, bool }{ .{ "2", true }, .{ "2.5", true }, .{ "1", false }, .{ "3", false } }) |instance|
+            try expect.equal(instance[1], try other.validate(testing.io, state.allocator(), strand.json, instance[0], .{}));
     }
     // The schema itself in each of JSON's readings: the same program.
     inline for (.{

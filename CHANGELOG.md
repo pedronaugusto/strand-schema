@@ -24,6 +24,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A `Schema` keeps its own copy of the document it was compiled from: the caller may free the
   document once `Schema.compile` returns, where property names pointed into it.
+- `const`, `enum` and `uniqueItems` compare a value that holds a number in CBOR and MessagePack,
+  which was `error.UnexpectedType`, and a schema in either format may hold numbers, which was
+  `error.Invalid`.
 
 ## [0.1.3] - 2026-12-22
 

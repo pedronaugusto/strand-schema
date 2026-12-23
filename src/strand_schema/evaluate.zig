@@ -94,8 +94,8 @@ pub const Evaluator = struct {
     instance: Pointer = .{},
     /// The validation's `Io`, checked for cancellation.
     io: std.Io,
-    /// Bytes of instance read, and where the next check for cancellation
-    /// falls.
+    /// Bytes of instance read, with the digits its powers of two have past
+    /// their spelling, and where the next check for cancellation falls.
     read_bytes: usize = 0,
     next_check: usize = cancel_interval,
     /// Each pattern's search cache, made when it is first run.
@@ -469,10 +469,14 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
 /// A scalar's checks, in every slot.
 fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
     if (at.wantsEncoding(e.program)) at.encoding = try encodingOf(e, value);
+    const digits: []u8 = if (value == .number) try e.scratch.alloc(u8, Decimal.room(value.number, e.limits.exponent)) else &.{};
+    defer e.scratch.free(digits);
     var number: ?Decimal = null;
     if (value == .number) {
-        const buffer = try e.scratch.alloc(u8, Decimal.room(value.number, e.limits.exponent));
-        number = Decimal.parse(value.number, buffer, e.limits.exponent) catch |err| return unread(err);
+        // A power of two (`0x1p4000`) has far more digits than its spelling:
+        // they count as read, so many of them are canceled as soon as text is.
+        try e.consumed(digits.len -| value.number.len);
+        number = Decimal.parse(value.number, digits, e.limits.exponent) catch |err| return unread(err);
     }
     try typeChecks(e, at, kind, number);
     for (at.slots.items, 0..) |*s, si| {

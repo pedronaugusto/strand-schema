@@ -46,7 +46,8 @@ point, hexadecimal, octal and binary, Zig's hexadecimal floats, `_` between digi
 `Limits.exponent` bounds the powers of ten of a number's first and last digit, and past
 it the number is `TooLarge`. A number in another base has as many decimal digits as its
 value, not its spelling: that count is bounded from its bits before any is written, so
-`0x1p999999999` is refused with no memory taken for it.
+`0x1p999999999` is refused with no memory taken for it. Those digits count as instance
+read where cancellation is checked.
 
 A schema that can apply itself again at the same instance location, reading none
 of the instance (a `$ref` back to itself, through `allOf`, `anyOf`, `oneOf`, `not`,

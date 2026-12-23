@@ -54,6 +54,10 @@ pub const Error = error{
     /// Not a schema its draft allows: a keyword's value of the wrong kind,
     /// a malformed reference or identifier, a document that is not JSON.
     Invalid,
+    /// A NaN or an infinity, which JSON has no number for: a keyword's, or
+    /// any in a ZON, CBOR or MessagePack document. Also a YAML node under a
+    /// tag YAML's core schema lacks.
+    UnsupportedValue,
     /// A `$schema` naming a meta-schema strand neither has nor can load.
     UnknownDialect,
     /// A meta-schema requiring a vocabulary strand does not know.
@@ -579,11 +583,8 @@ const Compiler = struct {
             .number => |t| t,
             else => return error.Invalid,
         };
-        const buffer = try c.arena.alloc(u8, text.len);
-        return Decimal.parse(text, buffer, c.limits.exponent) catch |err| switch (err) {
-            error.Invalid => error.Invalid,
-            error.TooLarge => error.TooLarge,
-        };
+        const buffer = try c.arena.alloc(u8, Decimal.room(text, c.limits.exponent));
+        return Decimal.parse(text, buffer, c.limits.exponent);
     }
 
     /// A non-negative integer (`2.0` is one), saturating at `u64`'s largest.
@@ -602,6 +603,7 @@ const Compiler = struct {
     fn diagnose(c: *Compiler, d: *Diagnostics, err: Error) void {
         const what: []const u8 = switch (err) {
             error.Invalid => "not a schema its draft allows",
+            error.UnsupportedValue => "a NaN or an infinity, which JSON has no number for",
             error.UnknownDialect => "a $schema naming no meta-schema strand has or can load",
             error.UnsupportedVocabulary => "a required vocabulary strand does not know",
             error.UnresolvedReference => "a reference to no schema",
@@ -620,7 +622,7 @@ const Compiler = struct {
             return;
         };
         // A reference that failed names the URI it was reading.
-        if (err != error.Invalid and err != error.ReferenceCycle and err != error.TooLarge and err != error.UnsupportedPattern and c.registry.failed.len > 0) {
+        if (err != error.Invalid and err != error.UnsupportedValue and err != error.ReferenceCycle and err != error.TooLarge and err != error.UnsupportedPattern and c.registry.failed.len > 0) {
             d.set(what, &.{c.registry.failed});
             return;
         }

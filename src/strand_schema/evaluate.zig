@@ -40,6 +40,11 @@ pub const Error = error{
     TooDeep,
     /// A number past `Limits.exponent`, or state past `Limits.state`.
     TooLarge,
+    /// A NaN or an infinity, which JSON has no number for.
+    UnsupportedValue,
+    /// A number in no spelling there is: ZON's reader hands a literal on
+    /// without checking it.
+    SyntaxError,
     /// The validation's `Io` was canceled; it checks once per MiB read.
     Canceled,
 };
@@ -413,7 +418,7 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
             // A format's binary float (TOML's, CBOR's): its exact decimal
             // value, which a double's shortest spelling reads back as.
             const f = try access.read(f64);
-            if (!std.math.isFinite(f)) return error.UnexpectedType;
+            if (!std.math.isFinite(f)) return error.UnsupportedValue;
             const text = try e.scratch.print("{e}", .{f});
             try e.consumed(text.len);
             try scalar(e, at, .number, .{ .number = text });
@@ -463,14 +468,11 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
 
 /// A scalar's checks, in every slot.
 fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
-    if (at.wantsEncoding(e.program)) at.encoding = canonical.encodeAlloc(e.scratch, value, e.limits.exponent) catch |err| return switch (err) {
-        error.Invalid => error.TooLarge,
-        else => |x| x,
-    };
+    if (at.wantsEncoding(e.program)) at.encoding = try encodingOf(e, value);
     var number: ?Decimal = null;
     if (value == .number) {
-        const buffer = try e.scratch.alloc(u8, value.number.len);
-        number = Decimal.parse(value.number, buffer, e.limits.exponent) catch return error.TooLarge;
+        const buffer = try e.scratch.alloc(u8, Decimal.room(value.number, e.limits.exponent));
+        number = Decimal.parse(value.number, buffer, e.limits.exponent) catch |err| return unread(err);
     }
     try typeChecks(e, at, kind, number);
     for (at.slots.items, 0..) |*s, si| {
@@ -694,9 +696,21 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
 /// A held value's canonical encoding.
 fn encodeHeld(e: *Evaluator, compound: anytype, held: anytype) ![]const u8 {
     const whole = try compound.readHeld(Value, .{ .start = held.start, .end = held.end });
-    return canonical.encodeAlloc(e.scratch, whole, e.limits.exponent) catch |err| switch (err) {
-        error.Invalid => error.TooLarge,
-        else => |x| x,
+    return encodingOf(e, whole);
+}
+
+/// `value`'s canonical encoding, on the validation's scratch.
+pub fn encodingOf(e: *Evaluator, value: Value) Error![]const u8 {
+    return canonical.encodeAlloc(e.scratch, value, e.limits.exponent) catch |err| return unread(err);
+}
+
+/// Why a number of the instance was not read, as a validation says it.
+fn unread(err: canonical.Error) Error {
+    return switch (err) {
+        error.Invalid => error.SyntaxError,
+        error.OutOfMemory => error.OutOfMemory,
+        error.UnsupportedValue => error.UnsupportedValue,
+        error.TooLarge => error.TooLarge,
     };
 }
 

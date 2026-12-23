@@ -21,8 +21,8 @@ Out, by decision:
 - CDDL for CBOR, until a consumer asks.
 - Instances in CSV, INI, `.env` and URL-encoded forms: `const`, `enum` and `uniqueItems`
   read a value a second time, which strand's readers of those cannot do.
-- Numbers in a spelling JSON does not have (`0x10`, `.5`, `1_000`): the exact decimals
-  the evaluator compares are read from JSON's grammar, and any other is refused.
+- A NaN or an infinity, which JSON has no number for: `UnsupportedValue`, in an instance
+  and in a schema.
 - Fetching remote schemas: the caller's loader does it.
 
 `Limits` bound what a hostile schema or instance can buy: the schema's bytes and
@@ -39,6 +39,14 @@ carrying the validation's work, and hands each member and item a seed of its own
 so one evaluator validates every format whose values can be read again. At each
 value the schemas that apply there are slots, side by side, each settled at the
 value's end from its checks and its children's.
+
+Numbers compare as exact decimals, digits and a power of ten, never as doubles. Each is
+read by its value in every spelling its format allows: a sign of either kind, a bare
+point, hexadecimal, octal and binary, Zig's hexadecimal floats, `_` between digits.
+`Limits.exponent` bounds the powers of ten of a number's first and last digit, and past
+it the number is `TooLarge`. A number in another base has as many decimal digits as its
+value, not its spelling: that count is bounded from its bits before any is written, so
+`0x1p999999999` is refused with no memory taken for it.
 
 A schema that can apply itself again at the same instance location, reading none
 of the instance (a `$ref` back to itself, through `allOf`, `anyOf`, `oneOf`, `not`,

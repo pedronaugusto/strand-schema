@@ -10,7 +10,8 @@ strand's core, and through uplink's codecs for URIs, spectra for ECMAScript patt
 almanac for RFC 3339 dates and times. `Schema.compile` reads a schema once into a program; `Schema.validate`
 streams an instance through it with no tree in memory, every branch of `anyOf`, `oneOf`
 and their kin read in the same pass. Numbers compare as exact decimals, so `1.0` equals
-`1` and `multipleOf` is never rounded. An invalid instance is `false`, never an error;
+`1` and `multipleOf` is never rounded, and a number is its value in every spelling its format
+allows (`0x10`, `.5`, `1_000`); a NaN or an infinity is refused. An invalid instance is `false`, never an error;
 asked for its `.errors`, a validation gives each failing keyword with its instance location,
 its keyword location and its absolute location.
 

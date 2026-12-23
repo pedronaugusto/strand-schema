@@ -1,8 +1,9 @@
 //! An exact decimal, `digits × 10^exponent`: how a schema's and an
 //! instance's numbers compare, never as `f64`. `1.0` and `1` are equal, as
 //! JSON Schema says, and `multipleOf` is decided without building either
-//! number. The exponent is bounded by `Limits.exponent`; past it a number is
-//! refused, never approximated.
+//! number. A number in any spelling a format gives it, in base 16 among them,
+//! is read to the same digits. The exponent is bounded by `Limits.exponent`;
+//! past it a number is refused, never approximated.
 const Decimal = @This();
 const std = @import("std");
 const aegis = @import("aegis");
@@ -17,63 +18,65 @@ exponent: i32 = 0,
 pub const zero: Decimal = .{};
 
 pub const ParseError = error{
-    /// Not a JSON number.
+    /// Not a number in any spelling `parse` reads.
     Invalid,
+    /// A NaN or an infinity, which JSON has no number for.
+    UnsupportedValue,
     /// An exponent past the bound.
     TooLarge,
 };
 
-/// The number `text` spells in JSON's grammar (RFC 8259 §6), its digits
-/// written into `buffer`, at least as long as `text`. Both the last digit's
-/// exponent and the first's must lie within `max_exponent` either way.
+/// The number `text` spells, in the spellings of every format strand reads:
+/// JSON's (RFC 8259 §6), and beyond it a `+`, leading zeros, a point with
+/// digits on one side alone (`.5`, `5.`), hexadecimal (`0x1F`), octal
+/// (`0o17`), binary (`0b11`), Zig's hexadecimal with a point or a power of
+/// two (`0x1.8p3`), and `_` between two digits. Which of them its format
+/// allows is for the format's reader to say. The digits are written into
+/// `buffer`, at least `room` bytes. Both the last digit's exponent and the
+/// first's must lie within `max_exponent` either way.
 pub fn parse(text: []const u8, buffer: []u8, max_exponent: u32) ParseError!Decimal {
-    aegis.assert.invariant(buffer.len >= text.len, "the digits fit the buffer the caller sized from the text");
-    var i: usize = 0;
-    const negative = i < text.len and text[i] == '-';
-    if (negative) i += 1;
-    if (i >= text.len) return error.Invalid;
+    if (try Binary.scan(text)) |n| return n.decimal(buffer, max_exponent);
+    aegis.assert.invariant(buffer.len >= text.len, "the digits fit the buffer the caller sized with room");
+    const start = signLength(text);
+    var i = start;
     var n: usize = 0;
-    // The integer part: 0, or digits not starting with 0.
-    if (text[i] == '0') {
-        i += 1;
-    } else if (text[i] >= '1' and text[i] <= '9') {
-        while (i < text.len and text[i] >= '0' and text[i] <= '9') : (i += 1) {
-            buffer[n] = text[i];
+    var fraction: i64 = 0;
+    var point = false;
+    while (i < text.len) : (i += 1) switch (text[i]) {
+        '0'...'9' => |c| {
+            buffer[n] = c;
             n += 1;
-        }
-    } else return error.Invalid;
-    var fraction: usize = 0;
-    if (i < text.len and text[i] == '.') {
-        i += 1;
-        const start = i;
-        while (i < text.len and text[i] >= '0' and text[i] <= '9') : (i += 1) {
-            buffer[n] = text[i];
-            n += 1;
-        }
-        fraction = i - start;
-        if (fraction == 0) return error.Invalid;
-    }
-    var written: i64 = 0;
-    if (i < text.len and (text[i] == 'e' or text[i] == 'E')) {
-        i += 1;
-        var sign: i64 = 1;
-        if (i < text.len and (text[i] == '+' or text[i] == '-')) {
-            if (text[i] == '-') sign = -1;
-            i += 1;
-        }
-        const start = i;
-        while (i < text.len and text[i] >= '0' and text[i] <= '9') : (i += 1) {
-            // Saturate: a written exponent this far out is refused below.
-            if (written < 1 << 40) written = written * 10 + (text[i] - '0');
-        }
-        if (i == start) return error.Invalid;
-        written *= sign;
-    }
-    if (i != text.len) return error.Invalid;
-    // Leading and trailing zeros out.
-    var digits = buffer[0..n];
+            if (point) fraction += 1;
+        },
+        '.' => {
+            if (point) return error.Invalid;
+            point = true;
+        },
+        '_' => if (!joins(text, i, 10)) return error.Invalid,
+        'e', 'E' => break,
+        else => return if (isNotFinite(text[start..])) error.UnsupportedValue else error.Invalid,
+    };
+    if (n == 0) return error.Invalid;
+    const written = if (i < text.len) try exponentIn(text[i + 1 ..]) else 0;
+    return settled(text[0] == '-', buffer[0..n], written - fraction, max_exponent);
+}
+
+/// How many bytes `parse` needs of its buffer for `text`: a decimal
+/// spelling's own length, and for another base the digits of its value,
+/// which `max_exponent` bounds.
+pub fn room(text: []const u8, max_exponent: u32) usize {
+    const scanned = Binary.scan(text) catch null;
+    const n = scanned orelse return text.len;
+    // What is refused is refused before the buffer is written.
+    return n.room(max_exponent) catch 0;
+}
+
+/// `digits × 10^exponent` with its leading and trailing zeros out, within
+/// `max_exponent`.
+fn settled(negative: bool, spelled: []const u8, power: i64, max_exponent: u32) error{TooLarge}!Decimal {
+    var digits = spelled;
     while (digits.len > 0 and digits[0] == '0') digits = digits[1..];
-    var exponent: i64 = written - @as(i64, @intCast(fraction));
+    var exponent = power;
     while (digits.len > 0 and digits[digits.len - 1] == '0') {
         digits = digits[0 .. digits.len - 1];
         exponent += 1;
@@ -84,6 +87,206 @@ pub fn parse(text: []const u8, buffer: []u8, max_exponent: u32) ParseError!Decim
     if (exponent < -bound or exponent > bound or first < -bound or first > bound) return error.TooLarge;
     return .{ .negative = negative, .digits = digits, .exponent = @intCast(exponent) };
 }
+
+/// 1 where `text` begins with a sign, else 0.
+fn signLength(text: []const u8) usize {
+    return @intFromBool(text.len > 0 and (text[0] == '-' or text[0] == '+'));
+}
+
+fn isDigit(c: u8, radix: u8) bool {
+    return if (std.fmt.charToDigit(c, radix)) |_| true else |_| false;
+}
+
+/// Whether what is at `i` stands between two digits of `radix`.
+fn joins(text: []const u8, i: usize, radix: u8) bool {
+    return i > 0 and i + 1 < text.len and isDigit(text[i - 1], radix) and isDigit(text[i + 1], radix);
+}
+
+/// Whether `unsigned` is a NaN or an infinity as JSON5, YAML, TOML or ZON
+/// spells one.
+fn isNotFinite(unsigned: []const u8) bool {
+    for ([_][]const u8{ "Infinity", "NaN", ".inf", ".Inf", ".INF", ".nan", ".NaN", ".NAN", "inf", "nan" }) |name| {
+        if (std.mem.eql(u8, unsigned, name)) return true;
+    }
+    return false;
+}
+
+/// The exponent written after an `e` or a `p`: decimal digits, a sign before
+/// them or none.
+fn exponentIn(text: []const u8) error{Invalid}!i64 {
+    const start = signLength(text);
+    if (start == text.len) return error.Invalid;
+    var written: i64 = 0;
+    for (text[start..], start..) |c, i| switch (c) {
+        // Saturate: a written exponent this far out is refused by its bound.
+        '0'...'9' => if (written < 1 << 40) {
+            written = written * 10 + (c - '0');
+        },
+        '_' => if (!joins(text, i, 10)) return error.Invalid,
+        else => return error.Invalid,
+    };
+    return if (text[0] == '-') -written else written;
+}
+
+/// A number spelled in base 16, 8 or 2: a whole significand times a power of
+/// two. The significand is odd, its low zeros in the power, or is zero.
+const Binary = struct {
+    negative: bool,
+    /// The bits a digit holds: 4, 3 or 1.
+    width: u3,
+    /// The spelling from the significand's first digit that is not zero to
+    /// its last; empty for zero.
+    digits: []const u8 = "",
+    /// The low bits of the last digit that are zero.
+    low: u3 = 0,
+    /// The significand's length in bits, zero for zero.
+    bits: i64 = 0,
+    power: i64 = 0,
+
+    /// `text` taken apart, null where it is not spelled in one of the bases.
+    fn scan(text: []const u8) error{Invalid}!?Binary {
+        const body = text[signLength(text)..];
+        if (body.len < 2 or body[0] != '0') return null;
+        const width: u3 = switch (body[1]) {
+            'x', 'X' => 4,
+            'o' => 3,
+            'b' => 1,
+            else => return null,
+        };
+        if (body.len == 2) return error.Invalid;
+        const radix = @as(u8, 1) << width;
+        var out: Binary = .{ .negative = text[0] == '-', .width = width };
+        var first: ?usize = null;
+        // The bits from the first digit that is not zero on.
+        var bits: i64 = 0;
+        // The bits past the point.
+        var fraction: i64 = 0;
+        var point = false;
+        var i: usize = 2;
+        while (i < body.len) : (i += 1) switch (body[i]) {
+            '_' => if (!joins(body, i, radix)) return error.Invalid,
+            '.' => {
+                if (width != 4 or point or !joins(body, i, radix)) return error.Invalid;
+                point = true;
+            },
+            'p', 'P' => {
+                if (width != 4 or !isDigit(body[i - 1], radix)) return error.Invalid;
+                break;
+            },
+            else => |c| {
+                const digit = std.fmt.charToDigit(c, radix) catch return error.Invalid;
+                if (point) fraction += width;
+                if (first != null) bits += width;
+                if (digit == 0) continue;
+                if (first == null) {
+                    first = i;
+                    bits = 8 - @as(i64, @clz(digit));
+                }
+                out.digits = body[first.? .. i + 1];
+                out.low = @intCast(@ctz(digit));
+                out.bits = bits - out.low;
+            },
+        };
+        const written = if (i < body.len) try exponentIn(body[i + 1 ..]) else 0;
+        out.power = written - fraction + (bits - out.bits);
+        return out;
+    }
+
+    /// The bytes its decimal digits take, whole limbs of them.
+    fn room(n: Binary, max_exponent: u32) error{TooLarge}!usize {
+        const bound: i64 = max_exponent;
+        // An odd number over 2^k is that number times 5^k, which ends in no
+        // zero, over 10^k.
+        if (n.power < -bound) return error.TooLarge;
+        // At least 2^(bits + power - 1): 16^(bound + 1), and so past
+        // 10^(bound + 1).
+        if (n.bits + n.power - 1 >= 4 * (bound + 1)) return error.TooLarge;
+        // log10(2) is under 1/3, and log10(5) under 3/4.
+        const twos: i64 = n.bits + @max(n.power, 0);
+        const fives: i64 = @max(-n.power, 0);
+        const most: usize = @intCast(@divFloor(twos, 3) + @divFloor(fives * 3, 4) + 2);
+        return std.mem.alignForward(usize, most, Whole.limb_digits);
+    }
+
+    fn decimal(n: Binary, buffer: []u8, max_exponent: u32) ParseError!Decimal {
+        if (n.bits == 0) return .zero;
+        aegis.assert.invariant(buffer.len >= try n.room(max_exponent), "the digits fit the buffer the caller sized with room");
+        var whole: Whole = .{ .buffer = buffer, .start = buffer.len };
+        // The significand, up to 32 bits at a time.
+        var chunk: u64 = 0;
+        var held: u6 = 0;
+        for (n.digits, 1..) |c, end| {
+            if (c == '_' or c == '.') continue;
+            const digit = std.fmt.charToDigit(c, 16) catch aegis.assert.never("scan read every digit");
+            const low: u3 = if (end == n.digits.len) n.low else 0;
+            chunk = chunk << (n.width - low) | digit >> low;
+            held += n.width - low;
+            if (held > 28) {
+                whole.scale(@as(u64, 1) << held, chunk);
+                chunk = 0;
+                held = 0;
+            }
+        }
+        if (held > 0) whole.scale(@as(u64, 1) << held, chunk);
+        // Then its power: of two, or below zero of five, the tens below.
+        var left = @abs(n.power);
+        const base: u64 = if (n.power > 0) 2 else 5;
+        // 2^32 and 5^13 are the most `scale` takes.
+        const most: u64 = if (n.power > 0) 32 else 13;
+        while (left > 0) {
+            const step = @min(left, most);
+            var factor: u64 = 1;
+            for (0..@intCast(step)) |_| factor *= base;
+            whole.scale(factor, 0);
+            left -= step;
+        }
+        return settled(n.negative, whole.spell(), @min(n.power, 0), max_exponent);
+    }
+};
+
+/// A whole number being built where its decimal digits will stand: limbs of
+/// eight digits, each in eight bytes, the lowest at the buffer's end.
+const Whole = struct {
+    buffer: []u8,
+    /// Where the highest limb begins.
+    start: usize,
+
+    const limb_digits = 8;
+    const limb = 100_000_000;
+
+    /// The number times `factor` plus `addend`, each at most 2^32.
+    fn scale(w: *Whole, factor: u64, addend: u64) void {
+        var carry = addend;
+        var at = w.buffer.len;
+        while (at > w.start) {
+            at -= limb_digits;
+            const bytes = w.buffer[at..][0..limb_digits];
+            const product = std.mem.readInt(u64, bytes, .little) * factor + carry;
+            std.mem.writeInt(u64, bytes, product % limb, .little);
+            carry = product / limb;
+        }
+        while (carry > 0) : (carry /= limb) {
+            aegis.assert.invariant(w.start >= limb_digits, "room counts every limb the number takes");
+            w.start -= limb_digits;
+            std.mem.writeInt(u64, w.buffer[w.start..][0..limb_digits], carry % limb, .little);
+        }
+    }
+
+    /// The number's digits, each limb spelled where it stands.
+    fn spell(w: *Whole) []const u8 {
+        var at = w.start;
+        while (at < w.buffer.len) : (at += limb_digits) {
+            const bytes = w.buffer[at..][0..limb_digits];
+            var rest = std.mem.readInt(u64, bytes, .little);
+            var i: usize = limb_digits;
+            while (i > 0) : (rest /= 10) {
+                i -= 1;
+                bytes[i] = '0' + @as(u8, @intCast(rest % 10));
+            }
+        }
+        return w.buffer[w.start..];
+    }
+};
 
 pub fn isZero(d: Decimal) bool {
     return d.digits.len == 0;
@@ -210,11 +413,75 @@ test "a number reads to its digits and exponent, zeros out" {
     try testing.expect((try parsed("1.0", &buf)).isInteger());
     try testing.expect(!(try parsed("1.5", &buf)).isInteger());
     try testing.expect((try parsed("1e400", &buf)).isInteger());
-    for ([_][]const u8{ "", "-", "01", "1.", ".5", "1e", "1e+", "+1", "1.5.5", "0x10", "1 ", "NaN" }) |bad| try expect.failure(error.Invalid, parsed(bad, &buf));
+    for ([_][]const u8{ "", "-", "+", "+-1", ".", "-.", ".e1", "1e", "1e+", "1.5.5", "1e1.5", "1 ", " 1", "1a", "Inf", "infinity", "NaN1", "0x", "-0x", "0xg", "0x1.", "0x.8", "0x1.8.1", "0x1p", "0xp1", "0o8", "0o1.5", "0b2", "0b1p1", "0B1", "_1", "1_", "1__0", "1_.5", "1._5", "1_e5", "1e_5", "0x_1", "0x1_", "0x1_p1" }) |bad| {
+        expect.failure(error.Invalid, parsed(bad, &buf)) catch |err| {
+            std.debug.print("spelled {s}\n", .{bad});
+            return err;
+        };
+    }
+    for ([_][]const u8{ "NaN", "+NaN", "Infinity", "-Infinity", ".nan", ".NaN", ".NAN", ".inf", "-.Inf", "+.INF", "nan", "inf", "-inf" }) |none| try expect.failure(error.UnsupportedValue, parsed(none, &buf));
     try expect.failure(error.TooLarge, parsed("1e4097", &buf));
     try expect.failure(error.TooLarge, parsed("1e-4097", &buf));
     try expect.failure(error.TooLarge, parsed("1e99999999999999999999", &buf));
     try expect.failure(error.TooLarge, parsed("12e4096", &buf));
+}
+
+test "a number is its value in every spelling, in a buffer of the size room gives" {
+    const gpa = testing.allocator;
+    // Each number, and JSON's spelling of it.
+    const cases = [_][2][]const u8{
+        .{ "+1", "1" },                                                    .{ ".5", "0.5" },
+        .{ "-.5e-3", "-0.0005" },                                          .{ "5.", "5" },
+        .{ "5.e3", "5000" },                                               .{ "007", "7" },
+        .{ "+12e03", "12000" },                                            .{ "1_000.000_1", "1000.0001" },
+        .{ "1e1_0", "1e10" },                                              .{ "0x10", "16" },
+        .{ "0X1f", "31" },                                                 .{ "-0xAb", "-171" },
+        .{ "+0x0A", "10" },                                                .{ "0x64", "1e2" },
+        .{ "-0x00", "0" },                                                 .{ "0x0p999999999999999", "0" },
+        .{ "0o17", "15" },                                                 .{ "0o1_0", "8" },
+        .{ "0b1010", "10" },                                               .{ "0xffff_ffff", "4294967295" },
+        .{ "0x5f5e100", "100000000" },                                     .{ "0x5F5E0FF", "99999999" },
+        .{ "0x100000000000000000", "295147905179352825856" },              .{ "0xffffffffffffffffffffffff", "79228162514264337593543950335" },
+        .{ "0x1p3", "8" },                                                 .{ "0x1.8p1", "3" },
+        .{ "0x1.8", "1.5" },                                               .{ "0x0.01P+4", "0.0625" },
+        .{ "-0x1p-3", "-0.125" },                                          .{ "0x2p-1", "1" },
+        .{ "0x1p-60", "8.67361737988403547205962240695953369140625e-19" }, .{ "0x1p100", "1267650600228229401496703205376" },
+        .{ "0x3p-2_0", "0.00000286102294921875" },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("spelled {s}\n", .{c[0]});
+        const exact = try gpa.alloc(u8, room(c[0], 4096));
+        defer gpa.free(exact);
+        const plain = try gpa.alloc(u8, room(c[1], 4096));
+        defer gpa.free(plain);
+        const got = try parsed(c[0], exact);
+        const want = try parsed(c[1], plain);
+        try testing.expectEqualStrings(want.digits, got.digits);
+        try expect.equal(want.exponent, got.exponent);
+        try expect.equal(want.negative, got.negative);
+    }
+}
+
+test "the exponent's bound holds in base 16, and bounds the buffer before a digit is written" {
+    var none: [0]u8 = .{};
+    // Refused in no buffer at all.
+    for ([_][]const u8{ "0x1p99999999999999999999", "0x1p-99999999999999999999", "0x1p-4097", "0x1.8p-4096", "0x1p20000", &("0x".* ++ @as([5000]u8, @splat('f'))) }) |far| {
+        try expect.equal(0, room(far, 4096));
+        try expect.failure(error.TooLarge, parsed(far, &none));
+    }
+    // 2^13609 has 4097 digits, its first at 10^4096, and 2^13610 one more.
+    const gpa = testing.allocator;
+    const past = try gpa.alloc(u8, room("0x1p13610", 4096));
+    defer gpa.free(past);
+    try expect.failure(error.TooLarge, parsed("0x1p13610", past));
+    const largest = try gpa.alloc(u8, room("0x1p13609", 4096));
+    defer gpa.free(largest);
+    try testing.expect(largest.len < 8 * 1024);
+    try expect.equal(4097, (try parsed("0x1p13609", largest)).digits.len);
+    // 2^-4096 ends at the bound.
+    const smallest = try gpa.alloc(u8, room("0x1p-4096", 4096));
+    defer gpa.free(smallest);
+    try expect.equal(-4096, (try parsed("0x1p-4096", smallest)).exponent);
 }
 
 test "numbers order exactly, 1.0 equal to 1" {
@@ -248,6 +515,51 @@ test "multipleOf at the exponents' ends and past 38 digits" {
             return err;
         };
     }
+}
+
+test "property: a number in base 16, 8 or 2 is the one big-integer arithmetic makes of it" {
+    const shakedown = @import("shakedown");
+    try shakedown.check(testing.allocator, {}, struct {
+        fn one(_: void, case: *shakedown.Case) anyerror!void {
+            const gen = shakedown.gen;
+            const s = case.source;
+            const gpa = testing.allocator;
+            const Base = struct { prefix: []const u8, radix: u8 };
+            const base = ([_]Base{ .{ .prefix = "0x", .radix = 16 }, .{ .prefix = "0o", .radix = 8 }, .{ .prefix = "0b", .radix = 2 } })[gen.intRange(s, usize, 0, 2)];
+            var digits: [160]u8 = undefined;
+            const len = gen.intRange(s, usize, 1, digits.len);
+            for (digits[0..len]) |*c| c.* = std.fmt.digitToChar(gen.intRange(s, u8, 0, base.radix - 1), .lower);
+            // Zeros at its end often, so the significand's low bits are driven.
+            if (gen.boolean(s)) @memset(digits[gen.intRange(s, usize, 0, len - 1)..len], '0');
+            // Zig's power of two, which hexadecimal alone has.
+            const power = if (base.radix == 16) gen.intRange(s, i32, -80, 80) else 0;
+            var text: [256]u8 = undefined;
+            const spelled = if (base.radix == 16)
+                try std.mem.print(&text, "{s}{s}p{d}", .{ base.prefix, digits[0..len], power })
+            else
+                try std.mem.print(&text, "{s}{s}", .{ base.prefix, digits[0..len] });
+            // The digits times 2^power, or times 5^-power and 10^power.
+            const Managed = std.math.big.int.Managed;
+            var x = try Managed.init(gpa);
+            defer x.deinit();
+            try x.setString(base.radix, digits[0..len]);
+            var factor = try Managed.initSet(gpa, @as(u8, if (power < 0) 5 else 2));
+            defer factor.deinit();
+            for (0..@abs(power)) |_| try x.mul(&x, &factor);
+            const whole = try x.toString(gpa, 10, .lower);
+            defer gpa.free(whole);
+            const decimal = try gpa.print("{s}e{d}", .{ whole, @min(power, 0) });
+            defer gpa.free(decimal);
+            const expected_buffer = try gpa.alloc(u8, room(decimal, 4096));
+            defer gpa.free(expected_buffer);
+            const buffer = try gpa.alloc(u8, room(spelled, 4096));
+            defer gpa.free(buffer);
+            const expected = try parse(decimal, expected_buffer, 4096);
+            const got = try parse(spelled, buffer, 4096);
+            try testing.expectEqualStrings(expected.digits, got.digits);
+            try expect.equal(expected.exponent, got.exponent);
+        }
+    }.one, .{ .cases = 3000, .seed = 0xba5e });
 }
 
 test "property: multipleOf and order agree with exact big-integer arithmetic" {

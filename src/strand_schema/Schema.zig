@@ -6,7 +6,6 @@ const aegis = @import("aegis");
 const strand = @import("strand");
 const compiler = @import("compile.zig");
 const evaluate = @import("evaluate.zig");
-const canonical = @import("canonical.zig");
 const Limits = @import("Limits.zig");
 const Program = @import("Program.zig");
 
@@ -52,9 +51,9 @@ limits: Limits,
 /// `strand.json.Reading`, `strand.yaml`, `strand.toml`, ...), compiled. The
 /// schema owns what it compiled until `deinit`, a copy of `document` with it:
 /// the caller may free `document` once this returns. `io` is the loader's,
-/// for a remote document. A keyword's number is in JSON's spelling, or
-/// `cbor`'s or `msgpack`'s own: another a text format allows (`0x10`, `.5`,
-/// `1_000`) is `error.Invalid`.
+/// for a remote document. A keyword's number is read by its value in every
+/// spelling its format allows (`0x10`, `.5`, `1_000`); a NaN or an infinity
+/// there is `error.UnsupportedValue`.
 pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
     if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
     const arena = try gpa.create(std.heap.ArenaAllocator);
@@ -68,7 +67,7 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     // The parse borrows what it reads, so it reads the schema's own copy.
     const owned = try a.dupe(u8, document);
     root.* = Format.parseLeaky(strand.json.Value, a, owned, .{}) catch |err|
-        return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+        return if (err == error.OutOfMemory) error.OutOfMemory else if (err == error.UnsupportedValue) error.UnsupportedValue else error.Invalid;
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
 }
 
@@ -85,8 +84,8 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// `yaml`, `toml`, `xml`, `cbor` or `msgpack`. The flat text formats (`csv`,
 /// `ini`, `dotenv`, `urlencoded`) cannot, and do not compile here.
 ///
-/// Numbers are read in JSON's spelling, or `cbor`'s or `msgpack`'s own:
-/// another a text format allows (`0x10`, `.5`, `1_000`) is `error.TooLarge`.
+/// A number is read by its value in every spelling its format allows (`0x10`,
+/// `.5`, `1_000`); a NaN or an infinity is `error.UnsupportedValue`.
 pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
     if (options.errors) |out| out.* = &.{};
     if (options.downgraded) |out| out.* = &.{};
@@ -107,10 +106,7 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
         const whole = try Format.parseLeaky(strand.json.Value, scratch, instance, parsing);
-        at.encoding = canonical.encodeAlloc(scratch, whole, s.limits.exponent) catch |err| return switch (err) {
-            error.Invalid => error.TooLarge,
-            else => |x| x,
-        };
+        at.encoding = try evaluate.encodingOf(&e, whole);
     }
     const read: evaluate.Read = .{ .e = &e, .at = at };
     try Format.parseLeakySeeded(read, scratch, instance, parsing);
@@ -315,6 +311,97 @@ test "every strand format validates one instance alike" {
         try expect.equal(s.program.nodes.len, other.program.nodes.len);
         try expect.equal(s.program.instructions.len, other.program.instructions.len);
     }
+}
+
+test "a number is its value in every spelling its format allows, in an instance and in a schema" {
+    const Case = struct { []const u8, bool };
+    // One schema in JSON's spelling, over instances in each format's own.
+    var s = try compile(testing.allocator, testing.io, strand.json,
+        \\{"properties": {"a": {"enum": [16, 0.5, 5, 1, -26, 1000, 18446744073709551616]}, "b": {"uniqueItems": true, "items": {"minimum": 0.5}}, "c": {"type": "integer", "multipleOf": 8}}}
+    , .{});
+    defer s.deinit();
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    inline for (.{
+        .{ strand.json.json5, &[_]Case{
+            .{ "{a: 0x10}", true },                 .{ "{a: .5}", true },                 .{ "{a: 5.}", true },           .{ "{a: +1}", true },
+            .{ "{a: -0X1a}", true },                .{ "{a: +0x3E8}", true },             .{ "{a: 0x11}", false },        .{ "{a: 0x10000000000000000}", true },
+            .{ "{a: 0x10000000000000001}", false }, .{ "{b: [0x10, 17, .5, 5.]}", true }, .{ "{b: [0x10, 16.]}", false }, .{ "{b: [+.25]}", false },
+            .{ "{c: 0x18}", true },                 .{ "{c: 0x1c}", false },
+        } },
+        .{ strand.yaml, &[_]Case{
+            .{ "a: 0x10", true },                .{ "a: 0o20", true },             .{ "a: .5", true },            .{ "a: 5.", true },
+            .{ "a: +1", true },                  .{ "a: 0005", true },             .{ "a: +1e03", true },         .{ "a: 0o21", false },
+            .{ "a: 0x10000000000000000", true }, .{ "b: [0o20, 0x11, .5]", true }, .{ "b: [0o20, 0x10]", false }, .{ "b: [+.25]", false },
+            .{ "c: 0o30", true },                .{ "c: 0o31", false },
+        } },
+        .{ strand.toml, &[_]Case{
+            .{ "a = 0x10", true },     .{ "a = 0o20", true },              .{ "a = 0b1_0000", true }, .{ "a = +1_000", true },
+            .{ "a = 0b10001", false }, .{ "b = [0x10, 0b1_0000]", false }, .{ "c = 0b11000", true },  .{ "c = 0b11001", false },
+        } },
+        .{ strand.zon, &[_]Case{
+            .{ ".{ .a = 0x10 }", true },  .{ ".{ .a = 1_000 }", true },   .{ ".{ .a = 0x0.8 }", true },                .{ ".{ .a = 0x1p64 }", true },
+            .{ ".{ .a = -0x1a }", true }, .{ ".{ .a = 0x1p65 }", false }, .{ ".{ .b = .{ 0b10000, 0x1p4 } }", false }, .{ ".{ .c = 0x3p3 }", true },
+        } },
+    }) |row| {
+        for (row[1]) |case| {
+            errdefer std.debug.print("{s}: {s}\n", .{ @typeName(row[0]), case[0] });
+            try expect.equal(case[1], try s.validate(testing.io, a, row[0], case[0], .{}));
+        }
+    }
+    // One schema in each format's spellings: the same verdicts.
+    inline for (.{
+        .{ strand.json.json5, "{minimum: +.5, multipleOf: .5e0, maxLength: 0x10, enum: [0x10, 8., 'x']}" },
+        .{ strand.yaml, "minimum: +.5\nmultipleOf: .5e0\nmaxLength: 0o20\nenum: [0x10, 8., x]\n" },
+        .{ strand.toml, "minimum = 0.5\nmultipleOf = +0.5\nmaxLength = 0b1_0000\nenum = [0x10, 0o10, \"x\"]\n" },
+        .{ strand.zon, ".{ .minimum = 0x1p-1, .multipleOf = 0.5, .maxLength = 0x10, .@\"enum\" = .{ 1_6, 0b1000, \"x\" } }" },
+    }) |row| {
+        errdefer std.debug.print("{s}: {s}\n", .{ @typeName(row[0]), row[1] });
+        var other = try compile(testing.allocator, testing.io, row[0], row[1], .{});
+        defer other.deinit();
+        for ([_]Case{ .{ "16", true }, .{ "8.0", true }, .{ "\"x\"", true }, .{ "16.5", false }, .{ "0", false } }) |case|
+            try expect.equal(case[1], try other.validate(testing.io, a, strand.json, case[0], .{}));
+    }
+}
+
+test "a NaN or an infinity is refused by name, in an instance and in a schema" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    // Read once as it streams, and whole for `const`.
+    for ([_][]const u8{ "{\"minimum\": 1}", "{\"const\": 1}" }) |text| {
+        var s = try compile(testing.allocator, testing.io, strand.json, text, .{});
+        defer s.deinit();
+        inline for (.{
+            .{ strand.json.json5, "NaN" },               .{ strand.json.json5, "-Infinity" }, .{ strand.yaml, ".nan" },         .{ strand.yaml, "-.inf" },
+            .{ strand.zon, "nan" },                      .{ strand.zon, "-inf" },             .{ strand.cbor, "\xf9\x7e\x00" }, .{ strand.cbor, "\xf9\x7c\x00" },
+            .{ strand.msgpack, "\xca\x7f\xc0\x00\x00" },
+        }) |case| {
+            errdefer std.debug.print("{s}: {s}\n", .{ @typeName(case[0]), text });
+            try expect.failure(error.UnsupportedValue, s.validate(testing.io, a, case[0], case[1], .{}));
+        }
+        // A literal of ZON's that is no number is malformed, not too large.
+        try expect.failure(error.SyntaxError, s.validate(testing.io, a, strand.zon, "12ab", .{}));
+    }
+    var s = try compile(testing.allocator, testing.io, strand.json, "{\"properties\": {\"a\": {\"enum\": [1]}}}", .{});
+    defer s.deinit();
+    try expect.failure(error.UnsupportedValue, s.validate(testing.io, a, strand.toml, "a = nan", .{}));
+    try expect.failure(error.UnsupportedValue, s.validate(testing.io, a, strand.toml, "a = -inf", .{}));
+    inline for (.{
+        .{ strand.json.json5, "{minimum: Infinity}", "minimum" },
+        .{ strand.json.json5, "{enum: [1, NaN]}", "enum" },
+        .{ strand.yaml, "maximum: .inf", "maximum" },
+        .{ strand.toml, "const = nan", "const" },
+    }) |case| {
+        errdefer std.debug.print("{s}: {s}\n", .{ @typeName(case[0]), case[1] });
+        var d: Diagnostics = .{};
+        try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, case[0], case[1], .{ .diagnostics = &d }));
+        try testing.expectEqualStrings("urn:strand:schema#/" ++ case[2], d.location());
+        try testing.expectEqualStrings("a NaN or an infinity, which JSON has no number for", d.what);
+    }
+    // Where the format's own number has no JSON spelling, before any keyword is read.
+    try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, strand.cbor, "\xa1\x67minimum\xf9\x7c\x00", .{}));
 }
 
 test "the errors say where an instance failed: the instance location, the keyword's, and its absolute location" {

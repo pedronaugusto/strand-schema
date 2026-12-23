@@ -19,6 +19,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `Schema.validate` returns `Schema.ValidateError(Format)`, a named error set.
 - `Schema.compile` and `Schema.validate` also read `strand.json.jsonc`, `strand.json.json5` and
   a `strand.json.Reading`.
+- A number is read by its value in every spelling its format allows, in an instance and in a
+  schema: `0x10`, `0o20`, `0b1_0000`, `.5`, `5.`, `+1`, `007`, `0x1.8p3`. A spelling JSON does
+  not have was `error.TooLarge` in an instance and `error.Invalid` in a schema.
+- **Breaking:** a NaN or an infinity is `error.UnsupportedValue` from `Schema.compile` and
+  `Schema.validate` in every format, where it was `error.TooLarge`, `error.UnexpectedType` or
+  `error.Invalid` by the format. A ZON literal that is no number is `error.SyntaxError` from
+  `Schema.validate`, where it was `error.TooLarge`.
+- **Breaking:** `Decimal.parse` reads those spellings too, and takes a buffer of
+  `Decimal.room(text, max_exponent)` bytes, where it took one of the text's length.
 
 ### Fixed
 

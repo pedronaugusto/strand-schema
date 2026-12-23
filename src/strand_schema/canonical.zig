@@ -15,8 +15,10 @@ const Member = strand.core.Pair([]const u8, Value);
 
 pub const Error = error{
     OutOfMemory,
-    /// A number that is not JSON's.
+    /// Not a number in any spelling `Decimal.parse` reads.
     Invalid,
+    /// A NaN or an infinity, which JSON has no number for.
+    UnsupportedValue,
     /// A number's exponent past the bound.
     TooLarge,
 };
@@ -76,14 +78,11 @@ fn byName(_: void, a: Member, b: Member) bool {
     return std.mem.order(u8, a.key, b.key) == .lt;
 }
 
-/// The number JSON's text `text` spells.
+/// The number `text` spells, as `Decimal.parse` reads it.
 pub fn number(gpa: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, max_exponent: u32) Error!void {
-    const buffer = try gpa.alloc(u8, text.len);
+    const buffer = try gpa.alloc(u8, Decimal.room(text, max_exponent));
     defer gpa.free(buffer);
-    const d = Decimal.parse(text, buffer, max_exponent) catch |err| return switch (err) {
-        error.Invalid => error.Invalid,
-        error.TooLarge => error.TooLarge,
-    };
+    const d = try Decimal.parse(text, buffer, max_exponent);
     try out.append(gpa, tag.number);
     if (d.isZero()) {
         try out.appendSlice(gpa, "0;");

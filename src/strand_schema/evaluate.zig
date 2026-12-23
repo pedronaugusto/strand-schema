@@ -43,8 +43,7 @@ pub const Error = error{
     TooLarge,
     /// A NaN or an infinity, which JSON has no number for.
     UnsupportedValue,
-    /// A number in no spelling there is: ZON's reader hands a literal on
-    /// without checking it.
+    /// A number in no spelling there is.
     SyntaxError,
     /// The validation's `Io` was canceled; it checks once per MiB read.
     Canceled,

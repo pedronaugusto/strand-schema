@@ -69,6 +69,8 @@ caller who wants UTS #46's mapping of user input first applies xenoglyph's
 `idna.toAscii`. `pattern` and `patternProperties` run on spectra's ECMAScript
 dialect; one spectra cannot run in linear time is refused, or under
 `unsupported_pattern = .downgrade` compiled as an annotation, and
-`ValidateOptions.downgraded` names those a validation passed through. A validation
+`ValidateOptions.downgraded` names those a validation passed through. A downgraded
+`patternProperties` may match any member, so neither `additionalProperties` beside it nor an
+`unevaluatedProperties` over it refuses one. A validation
 checks its `Io` for cancellation once per MiB of instance read.
 

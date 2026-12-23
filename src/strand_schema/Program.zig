@@ -113,6 +113,10 @@ pub const Op = union(enum) {
     required: []const []const u8,
     properties: []const Property,
     pattern_properties: []const PatternProperty,
+    /// A `patternProperties` compiled as an annotation: which members its
+    /// patterns match is not known, so each counts as evaluated, and
+    /// `unevaluatedProperties` refuses none on its account.
+    evaluates_every_member,
     /// Every member neither `names` nor `patterns` (its siblings
     /// `properties` and `patternProperties`) matches.
     additional_properties: struct { node: Node, names: []const []const u8, patterns: []const *const spectra.Regex },
@@ -149,7 +153,7 @@ pub const Op = union(enum) {
             .@"const", .@"enum", .multiple_of => 2,
             .format, .pattern => 3,
             .unique_items => 4,
-            .prefix_items, .items, .contains, .properties, .pattern_properties, .additional_properties, .property_names => 5,
+            .prefix_items, .items, .contains, .properties, .pattern_properties, .evaluates_every_member, .additional_properties, .property_names => 5,
             .ref, .dynamic_ref, .recursive_ref => 6,
             .all_of, .any_of, .one_of, .not, .conditional, .dependent_schemas => 7,
             .unevaluated_items, .unevaluated_properties => 9,

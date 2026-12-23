@@ -619,6 +619,7 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
                 try roots.append(e.scratch, .{ .node = entry.node, .scope = s.scope, .path = if (e.collect) try below(e, s.path, ins.keyword.name(), entry.source) else "" });
                 try owners.append(e.scratch, .{ .slot = slot, .kind = .all });
             },
+            .evaluates_every_member => if (at.tracking) s.evaluated.set(@intCast(index)),
             .additional_properties => |ap| {
                 var named = for (ap.names) |name| {
                     if (std.mem.eql(u8, name, key)) break true;

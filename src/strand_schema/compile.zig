@@ -45,6 +45,8 @@ pub const Options = struct {
     /// (a backreference, a lookbehind, a nested lookaround): refused with
     /// `UnsupportedPattern`, or compiled as an annotation and listed in
     /// `Program.downgrades`, and a validation names those it passed through.
+    /// Beside a downgraded `patternProperties` every member counts as one it
+    /// may match: `additionalProperties` and `unevaluatedProperties` refuse none.
     /// Never run slowly.
     unsupported_pattern: enum { refuse, downgrade } = .refuse,
 };
@@ -282,7 +284,7 @@ const Compiler = struct {
                 .max_properties => try c.emit(ops, k, .{ .max_properties = try c.count(v) }),
                 .required => try c.emit(ops, k, .{ .required = try strings(c.arena, v) }),
                 .properties => try c.emit(ops, k, .{ .properties = try c.propertyList(v) }),
-                .pattern_properties => if (patterned) |list| try c.emit(ops, k, .{ .pattern_properties = list }),
+                .pattern_properties => try c.emit(ops, k, if (patterned) |list| .{ .pattern_properties = list } else .evaluates_every_member),
                 .additional_properties => try c.additionalProperties(ops, present, patterned, v, downgraded),
                 .property_names => try c.emit(ops, k, .{ .property_names = try c.schema(v) }),
                 .dependent_required => {

@@ -572,6 +572,26 @@ test "a pattern spectra cannot run in linear time: refused, or downgraded and na
     try expect.equal(0, passed.len);
 }
 
+test "a downgraded patternProperties leaves unevaluatedProperties no member to refuse" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    // Beside it, and over a branch or a reference that holds it.
+    for ([_][]const u8{
+        "{\"patternProperties\": {\"^(a)\\\\1$\": {\"type\": \"integer\"}}, \"unevaluatedProperties\": false}",
+        "{\"allOf\": [{\"patternProperties\": {\"^(a)\\\\1$\": {\"type\": \"integer\"}}}], \"unevaluatedProperties\": false}",
+        "{\"$ref\": \"#/$defs/p\", \"unevaluatedProperties\": false, \"$defs\": {\"p\": {\"patternProperties\": {\"^(a)\\\\1$\": {\"type\": \"integer\"}}, \"additionalProperties\": false}}}",
+    }) |text| {
+        errdefer std.debug.print("schema {s}\n", .{text});
+        var s = try compile(testing.allocator, testing.io, strand.json, text, .{ .unsupported_pattern = .downgrade });
+        defer s.deinit();
+        var passed: []const Downgrade = &.{};
+        try testing.expect(try s.validate(testing.io, a, strand.json, "{\"aa\": 1}", .{ .downgraded = &passed }));
+        try testing.expect(passed.len > 0);
+        try testing.expectEqualStrings("patternProperties", passed[0].location[passed[0].location.len - "patternProperties".len ..]);
+    }
+}
+
 test "errors and downgraded are given together" {
     var s = try compile(testing.allocator, testing.io, strand.json, "{\"properties\": {\"a\": {\"pattern\": \"(a)\\\\1\"}, \"b\": {\"type\": \"string\"}}}", .{ .unsupported_pattern = .downgrade });
     defer s.deinit();

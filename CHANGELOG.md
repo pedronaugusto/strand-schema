@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the location. `registry.Scope` has the same `place` where it had `parent`, `path` and
   `resource`, `Registry.anchors` is keyed by a `registry.AnchorName`, and `Registry.pointerOf`
   is gone.
+- `Program.Op` has a new tag, `evaluates_every_member`: a `patternProperties` compiled as an
+  annotation. A switch over every tag names it too.
 
 ### Changed
 
@@ -61,6 +63,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   load of each.
 - A schema of many `$dynamicRef`s or `$recursiveRef`s, and many schemas they could land on, is
   checked for reference cycles in time and memory in proportion to it.
+- Under `.unsupported_pattern = .downgrade`, `unevaluatedProperties` refuses no member a
+  downgraded `patternProperties` may match.
 
 ## [0.1.3] - 2026-12-22
 

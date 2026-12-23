@@ -395,7 +395,7 @@ pub const Location = struct {
         }
     }, distinct_load);
     /// How full the table gets, in hundredths.
-    const distinct_load = 80;
+    const distinct_load: u64 = 80;
 
     /// Whether any slot compares the whole value.
     pub fn wantsEncoding(at: *const Location, p: *const Program) bool {
@@ -861,7 +861,7 @@ fn reserveDistinct(e: *Evaluator, at: *Location) Error!void {
     const grown = @max(8, capacity * 2);
     // A key, where the item lies, and the table's own byte.
     try e.charge(at, @as(usize, grown - capacity) * (@sizeOf(Location.Distinct.KV) + 1));
-    try at.distinct.ensureTotalCapacity(at.memory, grown * Location.distinct_load / 100);
+    try at.distinct.ensureTotalCapacity(at.memory, @intCast(grown * Location.distinct_load / 100));
 }
 
 /// A held value's canonical encoding, in `at`'s memory.
@@ -870,8 +870,9 @@ fn encodeHeld(e: *Evaluator, at: *const Location, compound: anytype, held: anyty
     return encodingOf(e, at, whole);
 }
 
-/// `value`'s canonical encoding, in `at`'s memory. It is held, so the digits its numbers have past their spelling are bounded over the whole
-/// validation, and it counts as read: many are canceled as soon as text is.
+/// `value`'s canonical encoding, in `at`'s memory. It is held, so the digits
+/// its numbers have past their spelling are bounded over the whole validation,
+/// and it counts as read: many are canceled as soon as text is.
 pub fn encodingOf(e: *Evaluator, at: *const Location, value: Value) Error![]const u8 {
     e.expanded +|= canonical.expansion(value, e.limits.exponent);
     if (aegis.units.Bytes(usize).fromRaw(e.expanded).compare(e.limits.state) == .gt) return error.TooLarge;

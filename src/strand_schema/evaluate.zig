@@ -135,10 +135,10 @@ pub const Evaluator = struct {
     /// The validation's `Io`, checked for cancellation.
     io: std.Io,
     /// Bytes of instance read, with the digits its powers of two have past
-    /// their spelling and the encodings of the values read whole, and where
-    /// the next check for cancellation falls.
-    read_bytes: usize = 0,
-    next_check: usize = cancel_interval,
+    /// their spelling, the encodings of the values read whole and the search
+    /// caches made, and where the next check for cancellation falls.
+    read_bytes: u64 = 0,
+    next_check: u64 = cancel_interval,
     /// The patterns' search caches, each made when its pattern is run, in
     /// `cache_memory`, and the bytes they take, at most `Limits.patterns`.
     caches: std.AutoHashMapUnmanaged(*const spectra.Regex, spectra.Regex.Cache) = .empty,
@@ -347,8 +347,11 @@ pub const Evaluator = struct {
 
     /// The search cache of `re`, which has none now. Where it does not fit
     /// beside the others, they are given back and their memory used again.
-    fn makeCache(e: *Evaluator, re: *const spectra.Regex) error{OutOfMemory}!*spectra.Regex.Cache {
+    /// Its bytes count as read: a small object may have every pattern's made
+    /// again, and many are canceled as soon as text is.
+    fn makeCache(e: *Evaluator, re: *const spectra.Regex) Error!*spectra.Regex.Cache {
         const bytes = re.cacheBytes();
+        try e.consumed(bytes);
         if (aegis.units.Bytes(usize).fromRaw(e.cached +| bytes).compare(e.limits.patterns) == .gt) {
             e.caches.clearRetainingCapacity();
             if (e.cache_memory) |*memory| _ = memory.reset(.retain_capacity); // false where it kept less than it could

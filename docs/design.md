@@ -89,7 +89,8 @@ caller who wants UTS #46's mapping of user input first applies xenoglyph's
 `idna.toAscii`. `pattern` and `patternProperties` run on spectra's ECMAScript
 dialect; one spectra cannot run in linear time is refused, or under
 `unsupported_pattern = .downgrade` left unchecked, as "What is left unchecked" says. A
-validation checks its `Io` for cancellation once per MiB of instance read.
+validation checks its `Io` for cancellation once per MiB of instance read, a search cache made
+counted as its bytes.
 
 ## What is left unchecked
 

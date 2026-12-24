@@ -80,12 +80,13 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// validation is the expected use), within `limits`: what the values open at
 /// once need, however many are read. The text strand decodes (a string with
 /// escapes) and the values `const`, `enum` and `uniqueItems` compare stay there
-/// too, within `Limits.allocation`, and so do the
-/// patterns' search caches, within `Limits.patterns`. `io` keys
-/// `uniqueItems`' hashes from its random source, and is checked for
-/// cancellation once per MiB of instance read. An invalid instance is
-/// `false`; one whose validity rests on a keyword left unchecked is `true`, and
-/// `options.downgraded` names the keyword; an error is a malformed instance, a limit, or memory.
+/// too, within `Limits.allocation`, and so do the patterns' search caches,
+/// within `Limits.patterns`. `io` keys `uniqueItems`' hashes from its random
+/// source, and is checked for cancellation once per MiB of instance read, a
+/// search cache made counted as its bytes. An invalid instance is `false`; one
+/// whose validity rests on a keyword left unchecked is `true`, and
+/// `options.downgraded` names the keyword; an error is a malformed instance, a
+/// limit, or memory.
 ///
 /// `Format` is a strand format whose values can be read a second time, which
 /// `const`, `enum` and `uniqueItems` ask for: `strand.json`,
@@ -695,6 +696,26 @@ test "the patterns a validation runs share the room Limits.patterns gives their 
     try expect.failure(error.TooLarge, compile(a, testing.io, strand.json, "{\"pattern\": \"^a\"}", .{ .limits = .{ .patterns = .literal("1KiB") } }));
 }
 
+test "a search cache made counts as read, so a validation that makes many is checked for cancellation" {
+    const shakedown = @import("shakedown");
+    // 200 patterns run on one name, with room for a few of their caches: some
+    // tens of megabytes of them made for eight bytes of instance.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(testing.allocator);
+    try text.appendSlice(testing.allocator, "{\"patternProperties\": {\"^a\": false");
+    for (0..200) |i| try text.print(testing.allocator, ", \"^[a-z]{{{d}}}x$\": true", .{i});
+    try text.appendSlice(testing.allocator, "}}");
+    var s = try compile(testing.allocator, testing.io, strand.json, text.items, .{ .limits = .{ .patterns = .literal("1MiB") } });
+    defer s.deinit();
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const fio = try shakedown.FaultIo.init(testing.allocator, testing.io, .{ .plan = &.{
+        .{ .at = .{ .nth = .{ .call = .checkCancel, .n = 1 } }, .fault = .cancel },
+    } });
+    defer fio.deinit();
+    try expect.failure(error.Canceled, s.validate(fio.io(), state.allocator(), strand.json, "{\"x\": 1}", .{}));
+}
+
 test "an instance is read whatever its length, and strand's bounds on reading it are Limits'" {
     const a = testing.allocator;
     var state: std.heap.ArenaAllocator = .init(a);
@@ -718,7 +739,7 @@ test "an instance is read whatever its length, and strand's bounds on reading it
     defer integer.deinit();
     try testing.expect(try integer.validate(testing.io, state.allocator(), strand.json, long[0..1100], .{}));
 
-    // 101 values in 77 bytes, by nine uses of one list, each read whole.
+    // 100 values in 77 bytes, by nine uses of one list, each read whole.
     const yaml = "- &a [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n- *a\n- *a\n- *a\n- *a\n- *a\n- *a\n- *a\n- *a\n";
     for ([_]struct { limits: Limits, refused: anyerror }{
         .{ .limits = .{ .items = 16 }, .refused = error.ItemLimit },

@@ -52,6 +52,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   which no option raised. `Limits.items`, `Limits.allocation` and `Limits.work` are strand's
   bounds on the values it reads, what it allocates and its work, with its defaults, each raised
   to what the instance's length needs.
+- A reference to an anchor of a document by the URI it was read from finds it where the document's
+  `$id` is another, as a reference to the document or a pointer in it did. It was
+  `error.UnresolvedReference`.
 - A schema document past `Limits.schema_bytes`, or nested past `Limits.depth` (128 at least), is
   `error.TooLarge`, the root document and a loader's alike. strand's own limits read one:
   what passed them was `error.Invalid`, and a `Limits.schema_bytes` past 16 MiB did nothing.

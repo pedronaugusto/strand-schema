@@ -164,13 +164,15 @@ pub const Registry = struct {
         r.failed = target;
         // A document still being read: a meta-schema that names itself, or
         // one that names it.
-        if (!r.scopes.contains(root)) return error.Invalid;
+        const scope = r.scopes.get(root) orelse return error.Invalid;
         const fragment = parts.fragment orelse "";
         if (fragment.len == 0) return r.targetOf(root);
         // The fragment is percent-encoded (uri.parse checked each escape).
         const decoded = wire.url.percentDecode(try r.arena.alloc(u8, fragment.len), fragment);
         if (decoded[0] == '/') return r.pointer(root, decoded);
-        const anchor = r.anchors.get(.{ .base = parts.uri, .name = decoded }) orelse return error.UnresolvedReference;
+        // Its anchors are in its own base, which its `$id` may have set apart
+        // from the URI it was found by.
+        const anchor = r.anchors.get(.{ .base = scope.base, .name = decoded }) orelse return error.UnresolvedReference;
         return r.targetOf(anchor.value);
     }
 
@@ -186,7 +188,8 @@ pub const Registry = struct {
         if (fragment.len == 0) return null;
         const decoded = wire.url.percentDecode(try r.arena.alloc(u8, fragment.len), fragment);
         if (decoded[0] == '/') return null;
-        const anchor = r.anchors.get(.{ .base = parts.uri, .name = decoded }) orelse return null;
+        const root = r.resources.get(parts.uri) orelse return null;
+        const anchor = r.anchors.get(.{ .base = r.targetOf(root).scope.base, .name = decoded }) orelse return null;
         return if (anchor.dynamic) decoded else null;
     }
 
@@ -713,7 +716,7 @@ test "remote documents come through the loader, once, within the limits" {
     const a = state.allocator();
     var table: TableLoader = .{ .documents = &.{
         .{ "http://localhost:1234/name.json", "{\"$defs\": {\"orNull\": {\"anyOf\": [{\"type\": \"null\"}, {\"$ref\": \"#\"}]}}, \"type\": \"string\"}" },
-        .{ "http://localhost:1234/folder/inner.json", "{\"$id\": \"http://localhost:1234/elsewhere.json\", \"type\": \"integer\"}" },
+        .{ "http://localhost:1234/folder/inner.json", "{\"$id\": \"http://localhost:1234/elsewhere.json\", \"type\": \"integer\", \"$defs\": {\"n\": {\"$anchor\": \"a\"}, \"m\": {\"$dynamicAnchor\": \"b\"}}}" },
         .{ "http://localhost:1234/broken.json", "{\"type\": " },
     } };
     var r: Registry = .init(a, testing.io, &table.loader, .{});
@@ -726,6 +729,16 @@ test "remote documents come through the loader, once, within the limits" {
     const inner = try r.lookup(t.scope.base, "folder/inner.json", .draft2020_12);
     try testing.expectEqualStrings("http://localhost:1234/elsewhere.json", inner.scope.base);
     try testing.expect((try r.lookup(t.scope.base, "elsewhere.json", .draft2020_12)).value == inner.value);
+    // So are its anchors, by either.
+    for ([_][2][]const u8{ .{ "#a", "#/$defs/n" }, .{ "#b", "#/$defs/m" } }) |fragments| {
+        const want = try r.lookup(inner.scope.base, fragments[1], .draft2020_12);
+        for ([_][]const u8{ "folder/inner.json", "elsewhere.json" }) |uri_text| {
+            const found = try r.lookup(t.scope.base, try std.mem.concat(a, u8, &.{ uri_text, fragments[0] }), .draft2020_12);
+            try testing.expect(found.value == want.value);
+        }
+    }
+    try testing.expectEqualStrings("b", (try r.dynamicAnchorName(t.scope.base, "folder/inner.json#b")).?);
+    try expect.failure(error.UnresolvedReference, r.lookup(t.scope.base, "folder/inner.json#c", .draft2020_12));
     try expect.failure(error.NotFound, r.lookup(t.scope.base, "missing.json", .draft2020_12));
     try testing.expectEqualStrings("http://localhost:1234/missing.json", r.failed);
     try expect.failure(error.Invalid, r.lookup(t.scope.base, "broken.json", .draft2020_12));

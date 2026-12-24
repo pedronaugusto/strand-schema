@@ -241,11 +241,42 @@ const Compiler = struct {
         var ops: std.ArrayList(Program.Instruction) = .empty;
         try c.keywords(&present, scope, &ops);
         std.sort.insertion(Program.Instruction, ops.items, {}, cheaper);
+        var names: Program.Names = .empty;
+        var seen: u32 = 0;
+        for (ops.items) |ins| switch (ins.op) {
+            .properties => |list| for (list) |p| {
+                (try c.nameIn(&names, p.name)).property = p.node;
+            },
+            .required => |list| for (list) |name| try c.search(&names, &seen, name),
+            .dependent_required => |deps| for (deps) |dep| {
+                try c.search(&names, &seen, dep.name);
+                for (dep.required) |name| try c.search(&names, &seen, name);
+            },
+            .dependent_schemas => |deps| for (deps) |dep| try c.search(&names, &seen, dep.name),
+            else => {},
+        };
         // Compiling the keywords made nodes, which may have moved the list.
         const done = &c.nodes.items[n.raw()];
         done.first = @intCast(c.instructions.items.len);
         done.count = @intCast(ops.items.len);
+        done.names = names;
+        done.seen = seen;
         try c.instructions.appendSlice(c.arena, ops.items);
+    }
+
+    /// `name`'s entry in `names`, made the first time.
+    fn nameIn(c: *Compiler, names: *Program.Names, name: []const u8) error{OutOfMemory}!*Program.Name {
+        const entry = try names.getOrPut(c.arena, name);
+        if (!entry.found_existing) entry.value_ptr.* = .{};
+        return entry.value_ptr;
+    }
+
+    /// Numbers `name` among those an object is searched for.
+    fn search(c: *Compiler, names: *Program.Names, seen: *u32, name: []const u8) error{OutOfMemory}!void {
+        const entry = try c.nameIn(names, name);
+        if (entry.seen != null) return;
+        entry.seen = seen.*;
+        seen.* += 1;
     }
 
     fn cheaper(_: void, a: Program.Instruction, b: Program.Instruction) bool {
@@ -313,7 +344,7 @@ const Compiler = struct {
                     .entries => |list| .{ .pattern_properties = list },
                     .unchecked => |index| .{ .unchecked_members = index },
                 }),
-                .additional_properties => try c.additionalProperties(ops, present, patterned, v),
+                .additional_properties => try c.additionalProperties(ops, patterned, v),
                 .property_names => try c.emit(ops, k, .{ .property_names = try c.schema(v) }),
                 .dependent_required => {
                     const entries = try object(v);
@@ -366,10 +397,8 @@ const Compiler = struct {
 
     /// `additionalProperties`: its schema over the members neither
     /// `properties` names nor a `patternProperties` pattern matches.
-    fn additionalProperties(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value), patterned: Patterned, v: *const Value) Error!void {
+    fn additionalProperties(c: *Compiler, ops: *std.ArrayList(Program.Instruction), patterned: Patterned, v: *const Value) Error!void {
         const k: Keyword = .additional_properties;
-        var names: []const []const u8 = &.{};
-        if (present.get(.properties)) |p| names = try keys(c.arena, p);
         // Which members it leaves alone depends on every pattern: with one
         // left unchecked, so is it.
         const list = switch (patterned) {
@@ -379,7 +408,7 @@ const Compiler = struct {
         const regexes = try c.arena.alloc(*const spectra.Regex, list.len);
         for (list, regexes) |pp, *re| re.* = pp.pattern;
         c.keyword = k;
-        try c.emit(ops, k, .{ .additional_properties = .{ .node = try c.schema(v), .names = names, .patterns = regexes } });
+        try c.emit(ops, k, .{ .additional_properties = .{ .node = try c.schema(v), .patterns = regexes } });
     }
 
     /// `items`: from past `prefixItems` in 2020-12; a list or one schema in
@@ -731,14 +760,6 @@ fn strings(arena: std.mem.Allocator, v: *const Value) Error![]const []const u8 {
     return out;
 }
 
-/// An object's names: the members `additionalProperties` leaves alone.
-fn keys(arena: std.mem.Allocator, v: *const Value) Error![]const []const u8 {
-    const entries = try object(v);
-    const out = try arena.alloc([]const u8, entries.len);
-    for (entries, out) |e, *o| o.* = e.key;
-    return out;
-}
-
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 
@@ -768,6 +789,23 @@ test "keywords compile to instructions, cheapest first, what depends on siblings
     // `true` and `false` decide alone.
     const props = p.instructionsOf(p.root)[3].op.properties;
     try expect.equal(.any, p.node(props[0].node).verdict);
+}
+
+test "a node's names: each once, its schema in properties and its number where an object is searched for it" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const p = try compiled(state.allocator(),
+        \\{"properties": {"a": true, "b": true}, "required": ["b", "c"], "dependentRequired": {"c": ["d"]}, "dependentSchemas": {"e": true}}
+    , .{});
+    const info = p.node(p.root);
+    try expect.equal(5, info.names.count());
+    try expect.equal(4, info.seen);
+    try testing.expect(info.names.get("a").?.property != null and info.names.get("a").?.seen == null);
+    try testing.expect(info.names.get("b").?.property != null);
+    var numbers: std.bit_set.Static(4) = .empty;
+    for ([_][]const u8{ "b", "c", "d", "e" }) |name| numbers.set(info.names.get(name).?.seen.?);
+    try expect.equal(4, numbers.count());
+    try testing.expect(info.names.get("e").?.property == null);
 }
 
 test "each draft's keywords: draft-07's $ref hides its siblings, items as an array, dependencies" {

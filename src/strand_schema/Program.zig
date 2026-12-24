@@ -52,6 +52,21 @@ pub const NodeInfo = struct {
     /// The base URI of the resource it is in: entering it adds the resource
     /// to the dynamic scope a `$dynamicRef` searches.
     base: []const u8,
+    /// The member names its keywords mention.
+    names: Names = .empty,
+    /// How many of them `seen` numbers.
+    seen: u32 = 0,
+};
+
+/// A node's member names, each once, by hash: a member is looked up in time
+/// that does not depend on how many there are.
+pub const Names = std.StringHashMapUnmanaged(Name);
+pub const Name = struct {
+    /// Its number among those an object is searched for (`required`'s,
+    /// `dependentRequired`'s keys and lists, `dependentSchemas`' keys).
+    seen: ?u32 = null,
+    /// Its schema in `properties`.
+    property: ?Node = null,
 };
 
 pub const Instruction = struct {
@@ -119,9 +134,9 @@ pub const Op = union(enum) {
     /// is not known, so an object with any is undecided and each of them may
     /// have been evaluated.
     unchecked_members: u32,
-    /// Every member neither `names` nor `patterns` (its siblings
-    /// `properties` and `patternProperties`) matches.
-    additional_properties: struct { node: Node, names: []const []const u8, patterns: []const *const spectra.Regex },
+    /// Every member neither its sibling `properties` names (`NodeInfo.names`)
+    /// nor `patterns`, its sibling `patternProperties`', match.
+    additional_properties: struct { node: Node, patterns: []const *const spectra.Regex },
     property_names: Node,
     dependent_required: []const Dependency,
     dependent_schemas: []const Property,

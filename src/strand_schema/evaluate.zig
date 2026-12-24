@@ -455,11 +455,9 @@ pub const Slot = struct {
     contained_undecided: u64 = 0,
     /// Members or items read.
     count: u64 = 0,
-    /// For an object: the names its instructions mention (`required`'s,
-    /// `dependentRequired`'s keys and lists, `dependentSchemas`' keys), and
-    /// which of them were seen.
-    names: []const []const u8 = &.{},
-    seen: []bool = &.{},
+    /// For an object: which of the names it is searched for
+    /// (`Program.Name.seen`) it has.
+    seen: std.bit_set.Dynamic = .{},
     /// The resources entered on the way to it.
     scope: ?*const Scope = null,
     /// Where tracked: which members or items it evaluated (its own, and once
@@ -475,11 +473,6 @@ pub const Slot = struct {
     /// One of its checks is undecided: so is it, unless another fails.
     fn undecide(s: *Slot) void {
         if (s.outcome == .valid) s.outcome = .undecided;
-    }
-
-    fn present(s: *const Slot, name: []const u8) bool {
-        for (s.names, s.seen) |n, seen| if (seen and std.mem.eql(u8, n, name)) return true;
-        return false;
     }
 };
 
@@ -740,34 +733,16 @@ fn typeMatches(types: Program.Types, kind: Kind, number: ?Decimal) bool {
     };
 }
 
-/// The names each slot's object keywords mention, each to be marked when
-/// seen: bounded by the schema, not the instance.
+/// A bit in each slot for each name the object is searched for there: bounded
+/// by the schema, not the instance.
 fn prepareObject(e: *Evaluator, at: *Location) Error!void {
-    for (at.slots.items) |*s| {
-        if (e.program.node(s.node).verdict != .keywords) continue;
-        var names: std.ArrayList([]const u8) = .empty;
-        for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
-            .required => |list| try names.appendSlice(at.memory, list),
-            .dependent_required => |deps| for (deps) |dep| {
-                try names.append(at.memory, dep.name);
-                try names.appendSlice(at.memory, dep.required);
-            },
-            .dependent_schemas => |deps| for (deps) |dep| try names.append(at.memory, dep.name),
-            else => {},
-        };
-        s.names = names.items;
-        s.seen = try at.memory.alloc(bool, names.items.len);
-        @memset(s.seen, false);
-    }
+    for (at.slots.items) |*s| try s.seen.resize(at.memory, e.program.node(s.node).seen, false);
 }
 
-/// Marks `key` in every slot that mentions it.
-fn markSeen(at: *Location, key: []const u8) void {
-    for (at.slots.items) |*s| {
-        for (s.names, s.seen) |name, *seen| if (std.mem.eql(u8, name, key)) {
-            seen.* = true;
-        };
-    }
+/// Whether the object read has the member `name`, one its schema `info`
+/// searches it for.
+fn present(info: *const Program.NodeInfo, s: *const Slot, name: []const u8) bool {
+    return s.seen.isSet(info.names.get(name).?.seen.?); // the compiler numbered it
 }
 
 /// Where a child's outcome goes: into its slot's checks (and, tracked, its
@@ -795,7 +770,6 @@ fn track(e: *Evaluator, at: *Location, index: u64) Error!void {
 }
 
 fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !void {
-    markSeen(at, key);
     const index = if (at.slots.items.len > 0) at.slots.items[0].count else 0;
     try track(e, at, index);
     const inner = try e.begin();
@@ -804,11 +778,14 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
     var owners: std.ArrayList(Owner) = .empty;
     for (at.slots.items, 0..) |*s, si| {
         s.count += 1;
-        if (e.program.node(s.node).verdict != .keywords) continue;
+        const info = e.program.node(s.node);
+        if (info.verdict != .keywords) continue;
         const slot: u32 = @intCast(si);
+        const name: Program.Name = info.names.get(key) orelse .{};
+        if (name.seen) |i| s.seen.set(i);
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
-            .properties => |props| for (props) |prop| if (std.mem.eql(u8, prop.name, key)) {
-                try roots.append(inner.memory, .{ .node = prop.node, .scope = s.scope, .path = try childPath(e, inner, s, ins, .{ .name = prop.name }) });
+            .properties => if (name.property) |n| {
+                try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, .{ .name = key }) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .all });
             },
             .pattern_properties => |list| for (list) |entry| if (try e.matches(entry.pattern, key)) {
@@ -817,9 +794,7 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
             },
             .unchecked_members => if (at.tracking) s.possible.set(@intCast(index)),
             .additional_properties => |ap| {
-                var named = for (ap.names) |name| {
-                    if (std.mem.eql(u8, name, key)) break true;
-                } else false;
+                var named = name.property != null;
                 if (!named) for (ap.patterns) |re| if (try e.matches(re, key)) {
                     named = true;
                     break;
@@ -1017,18 +992,19 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, root
 fn finishObject(e: *Evaluator, at: *Location) Error!void {
     if (at.slots.items.len > 0 and at.slots.items[0].count > 0) try leaveUnchecked(e, at, .members);
     for (at.slots.items, 0..) |*s, si| {
-        if ((s.outcome == .invalid and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
+        const info = e.program.node(s.node);
+        if ((s.outcome == .invalid and !e.collect) or info.verdict != .keywords) continue;
         for (e.program.instructionsOf(s.node)) |ins| {
             const pass = switch (ins.op) {
                 .required => |list| for (list) |name| {
-                    if (!s.present(name)) break false;
+                    if (!present(info, s, name)) break false;
                 } else true,
                 .min_properties => |m| s.count >= m,
                 .max_properties => |m| s.count <= m,
                 .dependent_required => |deps| for (deps) |dep| {
-                    if (!s.present(dep.name)) continue;
+                    if (!present(info, s, dep.name)) continue;
                     if (for (dep.required) |name| {
-                        if (!s.present(name)) break true;
+                        if (!present(info, s, name)) break true;
                     } else false) break false;
                 } else true,
                 else => true,
@@ -1079,7 +1055,8 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
         i -= 1;
         const index: u32 = @intCast(i);
         const s = &at.slots.items[i];
-        if (e.program.node(s.node).verdict != .keywords) continue;
+        const info = e.program.node(s.node);
+        if (info.verdict != .keywords) continue;
         var link = s.links;
         for (e.program.instructionsOf(s.node)) |ins| switch (ins.op) {
             .ref, .dynamic_ref, .recursive_ref => {
@@ -1151,7 +1128,7 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
             },
             .dependent_schemas => |deps| for (deps) |dep| {
                 // Applies only where its member is present.
-                if (s.present(dep.name)) try require(e, at, index, link);
+                if (at.container == .object and present(info, s, dep.name)) try require(e, at, index, link);
                 link += 1;
             },
             // Each over its own kind of container only.

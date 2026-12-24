@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `Program.Op`'s `additional_properties` has no `names`: a member `properties` names has a
+  `property` in `Program.NodeInfo.names`, which holds every name the node's keywords mention.
 - `Program.NodeInfo.location` is `place`: write `info.place.absolute(gpa, info.base, null)` for
   the location. `registry.Scope` has the same `place` where it had `parent`, `path` and
   `resource`, `Registry.anchors` is keyed by a `registry.AnchorName`, and `Registry.pointerOf`
@@ -47,6 +49,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An object is read in time in proportion to its members and to the names its schema's
+  `properties`, `required`, `dependentRequired` and `dependentSchemas` mention, where each member
+  was compared with each name.
 - An instance is read whatever its length: one past 16 MiB, a string past 8 MiB, a number past
   1 KiB or a container of more than 1,048,576 values was refused by strand's default limits,
   which no option raised. `Limits.items`, `Limits.allocation` and `Limits.work` are strand's

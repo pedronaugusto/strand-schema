@@ -779,6 +779,44 @@ test "uniqueItems takes time in proportion to the array" {
     _ = try shakedown.expectGrowth(testing.allocator, testing.io, &distinct, .{ .n = 4096, .samples = 3 });
 }
 
+test "an object is read in time in proportion to its members and the names its schema mentions" {
+    const shakedown = @import("shakedown");
+    // Every member is named by `properties`, and searched for by `required`.
+    const Named = struct {
+        schema: ?Schema = null,
+        text: std.ArrayList(u8) = .empty,
+
+        pub fn setUp(o: *@This(), gpa: std.mem.Allocator, n: usize) !void {
+            errdefer o.tearDown(gpa);
+            var schema: std.ArrayList(u8) = .empty;
+            defer schema.deinit(gpa);
+            try schema.appendSlice(gpa, "{\"additionalProperties\": false, \"properties\": {");
+            for (0..n) |i| try schema.print(gpa, "{s}\"{d}\": true", .{ if (i == 0) "" else ",", i });
+            try schema.appendSlice(gpa, "}, \"required\": [");
+            for (0..n) |i| try schema.print(gpa, "{s}\"{d}\"", .{ if (i == 0) "" else ",", i });
+            try schema.appendSlice(gpa, "]}");
+            o.schema = try compile(gpa, testing.io, strand.json, schema.items, .{ .limits = .{ .schema_bytes = .literal("64MiB"), .subschemas = 1 << 24 } });
+            for (0..n) |i| try o.text.print(gpa, "{s}\"{d}\":0", .{ if (i == 0) "{" else ",", i });
+            try o.text.append(gpa, '}');
+        }
+
+        pub fn run(o: *@This(), gpa: std.mem.Allocator) !void {
+            var state: std.heap.ArenaAllocator = .init(gpa);
+            defer state.deinit();
+            try testing.expect(try o.schema.?.validate(testing.io, state.allocator(), strand.json, o.text.items, .{}));
+        }
+
+        pub fn tearDown(o: *@This(), gpa: std.mem.Allocator) void {
+            if (o.schema) |*s| s.deinit();
+            o.schema = null;
+            o.text.deinit(gpa);
+            o.text = .empty;
+        }
+    };
+    var named: Named = .{};
+    _ = try shakedown.expectGrowth(testing.allocator, testing.io, &named, .{ .n = 2048, .samples = 3 });
+}
+
 test "per-container state is charged to Limits.state, and past it the validation stops" {
     // Room for a few items' hashes, and not for ten.
     var s = try compile(testing.allocator, testing.io, strand.json, "{\"uniqueItems\": true}", .{ .limits = .{ .state = .fromRaw(300) } });

@@ -47,6 +47,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The search caches of the patterns a validation runs take at most `Limits.patterns`, 16 MiB by
+  default, however many patterns a schema has: each took some 4 MiB of the scratch, counted by no
+  limit. A pattern whose cache alone is past it is `error.TooLarge` from `Schema.compile`, and one
+  text written twice is compiled once.
 - A `Schema` keeps its own copy of the document it was compiled from: the caller may free the
   document once `Schema.compile` returns, where property names pointed into it.
 - `const`, `enum` and `uniqueItems` compare a value that holds a number in CBOR and MessagePack,

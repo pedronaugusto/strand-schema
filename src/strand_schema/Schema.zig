@@ -79,7 +79,8 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// validation is the expected use), within `limits`: what the values open at
 /// once need, however many are read. The text strand decodes (a string with
 /// escapes) and the values `const`, `enum` and `uniqueItems` compare stay there
-/// too, within strand's own limit on what a parse allocates. `io` keys
+/// too, within strand's own limit on what a parse allocates, and so do the
+/// patterns' search caches, within `Limits.patterns`. `io` keys
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
 /// `false`; one whose validity rests on a keyword left unchecked is `true`, and
@@ -625,6 +626,36 @@ test "a validation holds what the values open at once need, however many it read
         var fixed: std.heap.FixedBufferAllocator = .init(room);
         try testing.expect(try s.validate(testing.io, fixed.allocator(), strand.json, text.items, .{}));
     }
+}
+
+test "the patterns a validation runs share the room Limits.patterns gives their caches" {
+    const a = testing.allocator;
+    const room = try a.alloc(u8, 64 << 20);
+    defer a.free(room);
+    // 200 patterns: a cache of some megabytes for each would take ten times
+    // the room there is.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    try text.appendSlice(a, "{\"patternProperties\": {\"^a\": false");
+    for (0..200) |i| try text.print(a, ", \"^[a-z]{{{d}}}x$\": {{\"type\": \"integer\"}}", .{i});
+    try text.appendSlice(a, "}}");
+    // Room for all their caches or for a few of them, the verdicts are the same.
+    for ([_]Limits{ .{}, .{ .patterns = .literal("1MiB") } }) |limits| {
+        var s = try compile(a, testing.io, strand.json, text.items, .{ .limits = limits });
+        defer s.deinit();
+        for ([_]struct { []const u8, bool }{
+            .{ "{\"x\": 1}", true },
+            .{ "{\"x\": 1, \"bcx\": 2, \"b1x\": \"\"}", true },
+            .{ "{\"x\": 1, \"bcx\": \"\"}", false },
+            .{ "{\"bcx\": 1, \"a\": 1}", false },
+        }) |case| {
+            errdefer std.debug.print("instance {s}\n", .{case[0]});
+            var fixed: std.heap.FixedBufferAllocator = .init(room);
+            try expect.equal(case[1], try s.validate(testing.io, fixed.allocator(), strand.json, case[0], .{}));
+        }
+    }
+    // A pattern whose cache alone is past it.
+    try expect.failure(error.TooLarge, compile(a, testing.io, strand.json, "{\"pattern\": \"^a\"}", .{ .limits = .{ .patterns = .literal("1KiB") } }));
 }
 
 test "tracking which items were evaluated takes memory in proportion to the array" {

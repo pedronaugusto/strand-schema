@@ -13,7 +13,8 @@
 //! each name its schemas mention; and, charged to `Limits.state`, two bits per
 //! member or item where `unevaluatedProperties` or `unevaluatedItems` needs
 //! them, a keyed hash per item for `uniqueItems`, and why each slot failed where
-//! the errors are asked for. A value's canonical encoding, for `const`, `enum`
+//! the errors are asked for. Beside them are the search caches of the patterns
+//! run, within `Limits.patterns`. A value's canonical encoding, for `const`, `enum`
 //! and `uniqueItems`, is the one place a value is held whole: strand reads it
 //! into the validation's scratch, where that and the text it decodes stay until
 //! the caller resets it, within strand's own limit on what a parse allocates.
@@ -138,8 +139,11 @@ pub const Evaluator = struct {
     /// the next check for cancellation falls.
     read_bytes: usize = 0,
     next_check: usize = cancel_interval,
-    /// Each pattern's search cache, made when it is first run.
+    /// The patterns' search caches, each made when its pattern is run, in
+    /// `cache_memory`, and the bytes they take, at most `Limits.patterns`.
     caches: std.AutoHashMapUnmanaged(*const spectra.Regex, spectra.Regex.Cache) = .empty,
+    cache_memory: ?std.heap.ArenaAllocator = null,
+    cached: usize = 0,
     /// The keywords left unchecked that applied to a value read, as indexes
     /// into `Program.downgrades`.
     passed: std.array_hash_map.Auto(u32, void) = .empty,
@@ -337,9 +341,24 @@ pub const Evaluator = struct {
 
     /// Whether `re` matches anywhere in `s`, as ECMAScript's `test` does.
     fn matches(e: *Evaluator, re: *const spectra.Regex, s: []const u8) Error!bool {
-        const entry = try e.caches.getOrPut(e.scratch, re);
-        if (!entry.found_existing) entry.value_ptr.* = try re.cache(e.scratch);
-        return re.isMatch(entry.value_ptr, s, .{}) catch error.TooLarge;
+        const cache = e.caches.getPtr(re) orelse try e.makeCache(re);
+        return re.isMatch(cache, s, .{}) catch error.TooLarge;
+    }
+
+    /// The search cache of `re`, which has none now. Where it does not fit
+    /// beside the others, they are given back and their memory used again.
+    fn makeCache(e: *Evaluator, re: *const spectra.Regex) error{OutOfMemory}!*spectra.Regex.Cache {
+        const bytes = re.cacheBytes();
+        if (aegis.units.Bytes(usize).fromRaw(e.cached +| bytes).compare(e.limits.patterns) == .gt) {
+            e.caches.clearRetainingCapacity();
+            if (e.cache_memory) |*memory| _ = memory.reset(.retain_capacity); // false where it kept less than it could
+            e.cached = 0;
+        }
+        if (e.cache_memory == null) e.cache_memory = .init(e.scratch);
+        try e.caches.ensureUnusedCapacity(e.scratch, 1);
+        e.caches.putAssumeCapacityNoClobber(re, try re.cache(e.cache_memory.?.allocator()));
+        e.cached += bytes;
+        return e.caches.getPtr(re).?; // put there
     }
 
     /// Charges `bytes` of per-container state to `at`, given back when it

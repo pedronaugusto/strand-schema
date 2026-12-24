@@ -15,6 +15,11 @@ frames: usize = 64 * 1024,
 /// digits numbers have past their spelling (`0x1p4000`) in the values
 /// `const`, `enum` and `uniqueItems` compare, over the whole validation.
 state: Bytes = .literal("16MiB"),
+/// The search caches of the patterns a validation runs (`pattern`,
+/// `patternProperties`): it keeps them while they fit, and gives them all
+/// back where the next does not, to be made again as they are needed. A
+/// pattern whose cache alone is larger does not compile.
+patterns: Bytes = .literal("16MiB"),
 /// Records of why an instance is invalid that a validation gives.
 errors: usize = 100,
 /// The largest decimal exponent a number may have, in a schema or an

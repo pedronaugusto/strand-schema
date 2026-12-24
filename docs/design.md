@@ -26,8 +26,8 @@ Out, by decision:
 - Fetching remote schemas: the caller's loader does it.
 
 `Limits` bound what a hostile schema or instance can buy: the schema's bytes and
-subschemas, the reference chain, the depth, the evaluation's frames and state, a
-number's exponent, and the errors kept.
+subschemas, the reference chain, the depth, the evaluation's frames and state, its patterns'
+search caches, a number's exponent, and the errors kept.
 
 ## Validation
 
@@ -40,7 +40,8 @@ so one evaluator validates every format whose values can be read again. At each
 value the schemas that apply there are slots, side by side, each settled at the
 value's end from its checks and its children's. What is held for a value is given back
 when the next one as deep begins, so the evaluator's memory is that of the values open at
-once. The text strand decodes, and the values it reads whole for `const`, `enum` and
+once, and the search caches of the patterns run, which are kept while they fit in
+`Limits.patterns` and all given back where the next does not. The text strand decodes, and the values it reads whole for `const`, `enum` and
 `uniqueItems`, stay in the caller's scratch within strand's own limit on what a parse
 allocates.
 

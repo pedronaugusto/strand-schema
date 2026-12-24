@@ -114,6 +114,8 @@ const Compiler = struct {
     options: Options,
     /// Keywords left unchecked, for `Program.downgrades`.
     downgrades: std.ArrayList(Program.Downgrade) = .empty,
+    /// Each pattern compiled, by its text: one written twice is run by one.
+    patterns: std.StringHashMapUnmanaged(*const spectra.Regex) = .empty,
     /// The construct spectra refused, for a diagnostic.
     refused: []const u8 = "",
     nodes: std.ArrayList(Program.NodeInfo) = .empty,
@@ -457,9 +459,14 @@ const Compiler = struct {
     /// left unchecked where spectra cannot run it in linear time and the
     /// option downgrades it.
     fn regex(c: *Compiler, pattern: []const u8, k: Keyword) Error!Matcher {
+        if (c.patterns.get(pattern)) |re| return .{ .run = re };
         var diagnostics: spectra.Regex.Diagnostics = .{};
+        // A validation asks only whether a string matches, of as many patterns
+        // as the schema has: no engine that finds groups, and a lazy DFA of
+        // some hundreds of states, which a pattern of names and codes stays in.
+        const limits: spectra.Limits = .{ .cache = c.limits.patterns, .lazy_dfa = .literal("128KiB"), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) };
         const re = try c.arena.create(spectra.Regex);
-        re.* = spectra.Regex.compile(c.arena, pattern, .{ .syntax = .{ .dialect = .ecmascript }, .diagnostics = &diagnostics }) catch |err| switch (err) {
+        re.* = spectra.Regex.compile(c.arena, pattern, .{ .syntax = .{ .dialect = .ecmascript }, .limits = limits, .diagnostics = &diagnostics }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => return error.Invalid,
             error.TooLarge => return error.TooLarge,
@@ -469,6 +476,7 @@ const Compiler = struct {
                 return .{ .unchecked = try c.downgrade(k, c.refused) };
             },
         };
+        try c.patterns.put(c.arena, pattern, re);
         return .{ .run = re };
     }
 

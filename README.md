@@ -26,8 +26,8 @@ UTS #46 mapping applies xenoglyph's `idna.toAscii` first. A pattern spectra cann
 in linear time is refused, or with `.unsupported_pattern = .downgrade` left unchecked: then
 `false` is given only for an instance invalid whatever the pattern would say, in `not` and
 `oneOf` too, and `.downgraded` names the keywords a `true` rests on. Every bound is
-a `strand_schema.Limits` field: frames, per container state, errors, exponent, depth,
-schema size, subschemas and reference chains.
+a `strand_schema.Limits` field: frames, per container state, patterns' caches, errors, exponent,
+depth, schema size, subschemas and reference chains.
 [examples/validate.zig](examples/validate.zig) checks a tool's result.
 
 <!-- BEGIN GENERATED zig build docs -- validate -->

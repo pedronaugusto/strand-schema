@@ -8,6 +8,7 @@ const compiler = @import("compile.zig");
 const evaluate = @import("evaluate.zig");
 const Limits = @import("Limits.zig");
 const Program = @import("Program.zig");
+const registry = @import("registry.zig");
 
 pub const Options = compiler.Options;
 pub const Record = evaluate.Record;
@@ -58,7 +59,7 @@ limits: Limits,
 /// spelling its format allows (`0x10`, `.5`, `1_000`); a NaN or an infinity
 /// there is `error.UnsupportedValue`.
 pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
-    if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return error.TooLarge;
+    if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return compiler.refuse(options, error.TooLarge);
     const arena = try gpa.create(std.heap.ArenaAllocator);
     arena.* = .init(gpa);
     errdefer {
@@ -69,8 +70,8 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     const root = try a.create(strand.json.Value);
     // The parse borrows what it reads, so it reads the schema's own copy.
     const owned = try a.dupe(u8, document);
-    root.* = Format.parseLeaky(strand.json.Value, a, owned, .{}) catch |err|
-        return if (err == error.OutOfMemory) error.OutOfMemory else if (err == error.UnsupportedValue) error.UnsupportedValue else error.Invalid;
+    root.* = Format.parseLeaky(strand.json.Value, a, owned, .{ .limits = options.limits.document(owned.len) }) catch |err|
+        return compiler.refuse(options, if (err == error.UnsupportedValue) error.UnsupportedValue else registry.unparsed(err));
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
 }
 
@@ -174,6 +175,38 @@ test "a schema compiles from any format strand reads, and owns what it compiled"
     var d: Diagnostics = .{};
     try expect.failure(error.ReferenceCycle, compile(testing.allocator, testing.io, strand.json, "{\"$ref\": \"#\"}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("urn:strand:schema#", d.location());
+}
+
+test "a schema is read within Limits.schema_bytes and Limits.depth, and past them is too large, not invalid" {
+    const a = testing.allocator;
+    // 17 MiB of descriptions.
+    const spaces = try a.alloc(u8, 1 << 20);
+    defer a.free(spaces);
+    @memset(spaces, ' ');
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    try text.appendSlice(a, "{\"$defs\": {\"d\": true");
+    for (0..17) |i| try text.print(a, ", \"d{d}\": {{\"description\": \"{s}\"}}", .{ i, spaces });
+    try text.appendSlice(a, "}}");
+    var long = try compile(a, testing.io, strand.json, text.items, .{ .limits = .{ .schema_bytes = .literal("64MiB") } });
+    long.deinit();
+    var d: Diagnostics = .{};
+    try expect.failure(error.TooLarge, compile(a, testing.io, strand.json, text.items, .{ .diagnostics = &d }));
+    try testing.expectEqualStrings("urn:strand:schema", d.location());
+    // 200 schemas, each in the one before.
+    text.clearRetainingCapacity();
+    for (0..200) |_| try text.appendSlice(a, "{\"not\": ");
+    try text.appendSlice(a, "true");
+    try text.appendNTimes(a, '}', 200);
+    d = .{};
+    try expect.failure(error.TooLarge, compile(a, testing.io, strand.json, text.items, .{ .diagnostics = &d, .retrieval = "http://e.com/s.json" }));
+    try testing.expectEqualStrings("http://e.com/s.json", d.location());
+    try testing.expectEqualStrings("past a limit", d.what);
+    var deep = try compile(a, testing.io, strand.json, text.items, .{ .limits = .{ .depth = 201 } });
+    deep.deinit();
+    // What its format does not read is invalid.
+    try expect.failure(error.Invalid, compile(a, testing.io, strand.json, "{\"type\": ", .{ .diagnostics = &d }));
+    try testing.expectEqualStrings("not a document its format reads", d.what);
 }
 
 test "compiling takes memory in proportion to the schema, however long the name or the base its subschemas share" {

@@ -74,8 +74,8 @@ pub const Error = error{
 } || Loader.LoadError;
 
 /// Where compiling stopped: the absolute location of the keyword (its
-/// resource's URI and the JSON Pointer to it), cut to fit, and what was
-/// wrong there.
+/// resource's URI and the JSON Pointer to it), or the URI of a document that
+/// was not read, cut to fit, and what was wrong there.
 pub const Diagnostics = struct {
     what: []const u8 = "",
     buffer: [512]u8 = undefined,
@@ -104,6 +104,29 @@ pub fn compile(arena: std.mem.Allocator, io: std.Io, root: *const Value, options
     return c.run(root, options) catch |err| {
         if (options.diagnostics) |d| c.diagnose(d, err);
         return err;
+    };
+}
+
+/// `err`, which the document met before a schema in it was read, with
+/// `options.diagnostics` naming the document.
+pub fn refuse(options: Options, err: Error) Error {
+    if (options.diagnostics) |d| d.set(if (err == error.Invalid) "not a document its format reads" else reason(err), &.{options.retrieval orelse registry.default_base});
+    return err;
+}
+
+/// What `err` says is wrong, in a few words.
+fn reason(err: Error) []const u8 {
+    return switch (err) {
+        error.Invalid => "not a schema its draft allows",
+        error.UnsupportedValue => "a NaN or an infinity, which JSON has no number for",
+        error.UnknownDialect => "a $schema naming no meta-schema strand has or can load",
+        error.UnsupportedVocabulary => "a required vocabulary strand does not know",
+        error.UnresolvedReference => "a reference to no schema",
+        error.ReferenceCycle => "references that apply a schema again where it already is",
+        error.UnsupportedPattern => "a pattern spectra cannot run in linear time",
+        error.TooLarge => "past a limit",
+        error.OutOfMemory => "out of memory",
+        else => "the loader failed",
     };
 }
 
@@ -632,18 +655,7 @@ const Compiler = struct {
 
     /// Fills `d` with where `err` was met.
     fn diagnose(c: *Compiler, d: *Diagnostics, err: Error) void {
-        const what: []const u8 = switch (err) {
-            error.Invalid => "not a schema its draft allows",
-            error.UnsupportedValue => "a NaN or an infinity, which JSON has no number for",
-            error.UnknownDialect => "a $schema naming no meta-schema strand has or can load",
-            error.UnsupportedVocabulary => "a required vocabulary strand does not know",
-            error.UnresolvedReference => "a reference to no schema",
-            error.ReferenceCycle => "references that apply a schema again where it already is",
-            error.UnsupportedPattern => "a pattern spectra cannot run in linear time",
-            error.TooLarge => "past a limit",
-            error.OutOfMemory => "out of memory",
-            else => "the loader failed",
-        };
+        const what = reason(err);
         const at = if (c.culprit) |n| c.nodes.items[n.raw()].source else c.at orelse {
             d.set(what, &.{c.registry.failed});
             return;

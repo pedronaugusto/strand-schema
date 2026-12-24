@@ -33,14 +33,23 @@ pub const Error = error{
     /// A reference to no schema: a document no one has, or a fragment that
     /// names nothing in it.
     UnresolvedReference,
-    /// Past `Limits.schema_bytes`, `Limits.subschemas`, or
-    /// `Limits.reference_chain` meta-schemas deep.
+    /// Past `Limits.schema_bytes`, or nested past `Limits.depth`; past
+    /// `Limits.subschemas`, or `Limits.reference_chain` meta-schemas deep.
     TooLarge,
     /// A `$schema` naming a meta-schema strand neither has nor can load.
     UnknownDialect,
     /// A meta-schema requiring a vocabulary strand does not know.
     UnsupportedVocabulary,
 } || Loader.LoadError;
+
+/// What a schema document strand did not read is refused with.
+pub fn unparsed(err: anyerror) error{ OutOfMemory, TooLarge, Invalid } {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InputLimit, error.DepthLimit, error.ItemLimit, error.LengthLimit, error.AllocationLimit, error.WorkLimit => error.TooLarge,
+        else => error.Invalid,
+    };
+}
 
 /// Where a schema sits: the base URI its references resolve against, and the
 /// draft it is read as.
@@ -262,8 +271,7 @@ pub const Registry = struct {
         };
         if (aegis.units.Bytes(usize).fromRaw(bytes.len).compare(r.limits.schema_bytes) == .gt) return error.TooLarge;
         const value = try r.arena.create(Value);
-        value.* = strand.json.parseLeaky(Value, r.arena, bytes, .{}) catch |err|
-            return if (err == error.OutOfMemory) error.OutOfMemory else error.Invalid;
+        value.* = strand.json.parseLeaky(Value, r.arena, bytes, .{ .limits = r.limits.document(bytes.len) }) catch |err| return unparsed(err);
         try r.index(value, .{ .base = try r.arena.dupe(u8, address), .dialect = d, .vocabularies = dialect.defaults(d) }, true);
         return value;
     }

@@ -52,6 +52,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   which no option raised. `Limits.items`, `Limits.allocation` and `Limits.work` are strand's
   bounds on the values it reads, what it allocates and its work, with its defaults, each raised
   to what the instance's length needs.
+- A schema document past `Limits.schema_bytes`, or nested past `Limits.depth` (128 at least), is
+  `error.TooLarge`, the root document and a loader's alike. strand's own limits read one:
+  what passed them was `error.Invalid`, and a `Limits.schema_bytes` past 16 MiB did nothing.
+- `Options.diagnostics` names the document where it does not parse or is too large, where it was
+  left empty.
 - The search caches of the patterns a validation runs take at most `Limits.patterns`, 16 MiB by
   default, however many patterns a schema has: each took some 4 MiB of the scratch, counted by no
   limit. A pattern whose cache alone is past it is `error.TooLarge` from `Schema.compile`, and one

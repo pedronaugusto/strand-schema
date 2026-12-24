@@ -24,8 +24,8 @@ state: Bytes = .literal("16MiB"),
 patterns: Bytes = .literal("16MiB"),
 /// Records of why an instance is invalid that a validation gives.
 errors: usize = 100,
-/// The largest decimal exponent a number may have, in a schema or an
-/// instance: past it the number is refused, never approximated.
+/// The largest decimal exponent a number may have, in a schema or in a value
+/// one applies to: past it the number is refused, never approximated.
 exponent: u32 = 4096,
 /// How deep an instance may nest, and a schema where this is more than 128.
 depth: usize = 128,

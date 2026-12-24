@@ -3,17 +3,19 @@
 JSON Schema validation for JSON, YAML, TOML and the other structured formats
 [strand](https://github.com/pedronaugusto/strand) reads.
 
-`strand_schema` validates JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack
-against a JSON Schema: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by
-`$schema`. A schema is read from any of these formats too. It reads through
-strand's core, and through uplink's codecs for URIs, spectra for ECMAScript patterns and
-almanac for RFC 3339 dates and times. `Schema.compile` reads a schema once into a program; `Schema.validate`
-streams an instance through it with no tree in memory, every branch of `anyOf`, `oneOf`
-and their kin read in the same pass. Numbers compare as exact decimals, so `1.0` equals
-`1` and `multipleOf` is never rounded, and a number is its value in every spelling its format
-allows (`0x10`, `.5`, `1_000`); a NaN or an infinity is refused. An invalid instance is `false`, never an error;
-asked for its `.errors`, a validation gives each failing keyword with its instance location,
-its keyword location and its absolute location.
+`strand_schema` validates JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack against
+a JSON Schema: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by `$schema`. A
+schema is read from any of these formats too. It reads through strand's core, and through
+uplink's codecs for URIs, spectra for ECMAScript patterns and almanac for RFC 3339 dates and
+times. `Schema.compile` reads a schema once into a program; `Schema.validate` streams an
+instance through it with no tree in memory, every branch of `anyOf`, `oneOf` and their kin read
+in the same pass. Numbers compare as exact decimals, so `1.0` equals `1` and `multipleOf` is
+never rounded, and a number is its value in every spelling its format allows (`0x10`, `.5`,
+`1_000`); a NaN or an infinity is refused. A value no schema applies to, such as a member no
+keyword reaches, is passed over: its syntax is checked, and not whether a number in it is a NaN
+or past a limit. An invalid instance is `false`, never an error; asked for its `.errors`, a
+validation gives each failing keyword with its instance location, its keyword location and its
+absolute location.
 
 References resolve by RFC 3986 against `$id`, anchors and JSON Pointers, the official
 meta-schemas built in, remote documents only through a `Loader` the caller supplies.

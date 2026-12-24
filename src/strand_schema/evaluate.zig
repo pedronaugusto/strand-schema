@@ -17,7 +17,7 @@
 //! run, within `Limits.patterns`. A value's canonical encoding, for `const`, `enum`
 //! and `uniqueItems`, is the one place a value is held whole: strand reads it
 //! into the validation's scratch, where that and the text it decodes stay until
-//! the caller resets it, within strand's own limit on what a parse allocates.
+//! the caller resets it, within `Limits.allocation`.
 //! Each slot knows the resources entered on the way to it, the dynamic scope a
 //! `$dynamicRef` or `$recursiveRef` searches. The reading is a strand seed
 //! (`Read`), so every format whose values can be read a second time is

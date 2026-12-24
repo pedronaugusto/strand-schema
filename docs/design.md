@@ -5,7 +5,7 @@ How strand_schema validates, and what it holds itself to.
 ## Scope
 
 In: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by `$schema` (the
-dialects differ in the compiler's tables only; the evaluator is one); references by RFC
+dialects differ in how a schema is read and compiled; the evaluator is one); references by RFC
 3986 against `$id`, anchors and JSON Pointer fragments, the official meta-schemas
 built in, remote documents only through the caller's `Loader`; the verdict alone or
 with the failing keywords, the specification's `flag` and `basic` output; instances in
@@ -21,8 +21,8 @@ Out, by decision:
 - CDDL for CBOR, until a consumer asks.
 - Instances in CSV, INI, `.env` and URL-encoded forms: `const`, `enum` and `uniqueItems`
   read a value a second time, which strand's readers of those cannot do.
-- A NaN or an infinity, which JSON has no number for: `UnsupportedValue`, in an instance
-  and in a schema.
+- A NaN or an infinity, which JSON has no number for: `UnsupportedValue`, in a schema, and in
+  an instance where a schema applies to the value or it is compared.
 - Fetching remote schemas: the caller's loader does it.
 
 `Limits` bound what a hostile schema or instance can buy: the schema's bytes and
@@ -42,16 +42,17 @@ value the schemas that apply there are slots, side by side, each settled at the
 value's end from its checks and its children's. What is held for a value is given back
 when the next one as deep begins, so the evaluator's memory is that of the values open at
 once, and the search caches of the patterns run, which are kept while they fit in
-`Limits.patterns` and all given back where the next does not. The text strand decodes, and the values it reads whole for `const`, `enum` and
-`uniqueItems`, stay in the caller's scratch within `Limits.allocation`.
+`Limits.patterns` and all given back where the next does not. The text strand decodes, and
+the values it reads whole for `const`, `enum` and `uniqueItems`, stay in the caller's
+scratch within `Limits.allocation`.
 
 strand reads the instance within limits of its own, and each is a `Limits` field or the
 instance's length: its bytes, and those of a string, a name or a number in it, are bounded by
 that length alone, which is the caller's; the values read (`Limits.items`), what is allocated
 (`Limits.allocation`) and the work (`Limits.work`) by those fields, or by what a document of
 that length needs where it is more. So an instance is read under the defaults whatever its
-length, and only what repeats some of it, YAML's aliases or `uniqueItems` inside
-`uniqueItems`, can pass them.
+length, and what can pass them is what takes more than its length: YAML's aliases, and long
+arrays under `uniqueItems`, whose items are each read whole.
 
 Numbers compare as exact decimals, digits and a power of ten, never as doubles. Each is
 read by its value in every spelling its format allows: a sign of either kind, a bare
@@ -63,6 +64,12 @@ value, not its spelling: that count is bounded from its bits before any is writt
 read where cancellation is checked. The ones past the spelling are also bounded where they
 are held: by `Limits.state` in the values `const`, `enum` and `uniqueItems` compare, and by
 `Limits.schema_bytes` in a schema.
+
+A value no schema applies to is passed over by strand's own skip, which checks its syntax and
+no more: a NaN there that the format can spell, or a number past `Limits.exponent`, decides
+nothing. `{"type": "object"}` so reads a large object at the speed it is skipped, and
+`{"additionalProperties": true}`, which asks for each member, holds every one to the rules
+above.
 
 A schema that can apply itself again at the same instance location, reading none
 of the instance (a `$ref` back to itself, through `allOf`, `anyOf`, `oneOf`, `not`,

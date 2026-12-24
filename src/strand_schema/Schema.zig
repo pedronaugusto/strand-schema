@@ -94,7 +94,9 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// `ini`, `dotenv`, `urlencoded`) cannot, and do not compile here.
 ///
 /// A number is read by its value in every spelling its format allows (`0x10`,
-/// `.5`, `1_000`); a NaN or an infinity is `error.UnsupportedValue`.
+/// `.5`, `1_000`); a NaN or an infinity is `error.UnsupportedValue`. Both hold
+/// where a schema applies to the value, or it is compared: of any other the
+/// syntax alone is checked.
 pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
     if (options.errors) |out| out.* = &.{};
     if (options.downgraded) |out| out.* = &.{};
@@ -492,6 +494,9 @@ test "a NaN or an infinity is refused by name, in an instance and in a schema" {
     defer s.deinit();
     try expect.failure(error.UnsupportedValue, s.validate(testing.io, a, strand.toml, "a = nan", .{}));
     try expect.failure(error.UnsupportedValue, s.validate(testing.io, a, strand.toml, "a = -inf", .{}));
+    // No schema applies to `b`, and what it says decides nothing.
+    try testing.expect(try s.validate(testing.io, a, strand.json.json5, "{a: 1, b: NaN}", .{}));
+    try testing.expect(try s.validate(testing.io, a, strand.json, "{\"b\": 1e5000}", .{}));
     inline for (.{
         .{ strand.json.json5, "{minimum: Infinity}", "minimum" },
         .{ strand.json.json5, "{enum: [1, NaN]}", "enum" },

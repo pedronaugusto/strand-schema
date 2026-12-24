@@ -79,7 +79,7 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
 /// validation is the expected use), within `limits`: what the values open at
 /// once need, however many are read. The text strand decodes (a string with
 /// escapes) and the values `const`, `enum` and `uniqueItems` compare stay there
-/// too, within strand's own limit on what a parse allocates, and so do the
+/// too, within `Limits.allocation`, and so do the
 /// patterns' search caches, within `Limits.patterns`. `io` keys
 /// `uniqueItems`' hashes from its random source, and is checked for
 /// cancellation once per MiB of instance read. An invalid instance is
@@ -107,8 +107,7 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
         aegis.assert.invariant(e.depth == 0 and e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
     }
     try e.open(at, &.{.{ .node = s.program.root, .scope = null }});
-    var parsing: Format.ParseOptions = .{};
-    parsing.limits.depth = s.limits.depth;
+    const parsing: Format.ParseOptions = .{ .limits = s.limits.instance(instance.len) };
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
         const whole = try Format.parseLeaky(strand.json.Value, scratch, instance, parsing);
@@ -656,6 +655,45 @@ test "the patterns a validation runs share the room Limits.patterns gives their 
     }
     // A pattern whose cache alone is past it.
     try expect.failure(error.TooLarge, compile(a, testing.io, strand.json, "{\"pattern\": \"^a\"}", .{ .limits = .{ .patterns = .literal("1KiB") } }));
+}
+
+test "an instance is read whatever its length, and strand's bounds on reading it are Limits'" {
+    const a = testing.allocator;
+    var state: std.heap.ArenaAllocator = .init(a);
+    defer state.deinit();
+    // Strings of 1 MiB, 17 MiB together; one string of 9 MiB; a number of
+    // 1100 digits.
+    const long = try a.alloc(u8, 9 << 20);
+    defer a.free(long);
+    @memset(long, '1');
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    var strings = try compile(a, testing.io, strand.json, "{\"type\": \"array\", \"items\": {\"type\": \"string\"}}", .{});
+    defer strings.deinit();
+    for (0..17) |i| try text.print(a, "{s}\"{s}\"", .{ if (i == 0) "[" else ",", long[0 .. 1 << 20] });
+    try text.append(a, ']');
+    try testing.expect(try strings.validate(testing.io, state.allocator(), strand.json, text.items, .{}));
+    text.clearRetainingCapacity();
+    try text.print(a, "[\"{s}\"]", .{long});
+    try testing.expect(try strings.validate(testing.io, state.allocator(), strand.json, text.items, .{}));
+    var integer = try compile(a, testing.io, strand.json, "{\"type\": \"integer\"}", .{});
+    defer integer.deinit();
+    try testing.expect(try integer.validate(testing.io, state.allocator(), strand.json, long[0..1100], .{}));
+
+    // 101 values in 77 bytes, by nine uses of one list, each read whole.
+    const yaml = "- &a [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n- *a\n- *a\n- *a\n- *a\n- *a\n- *a\n- *a\n- *a\n";
+    for ([_]struct { limits: Limits, refused: anyerror }{
+        .{ .limits = .{ .items = 16 }, .refused = error.ItemLimit },
+        .{ .limits = .{ .allocation = .fromRaw(16) }, .refused = error.AllocationLimit },
+    }) |case| {
+        errdefer std.debug.print("refused {t}\n", .{case.refused});
+        for ([_]Limits{ case.limits, .{} }, [_]bool{ true, false }) |limits, refused| {
+            var s = try compile(a, testing.io, strand.json, "{\"items\": {\"const\": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}}", .{ .limits = limits });
+            defer s.deinit();
+            const verdict = s.validate(testing.io, state.allocator(), strand.yaml, yaml, .{});
+            if (refused) try testing.expectError(case.refused, verdict) else try testing.expect(try verdict);
+        }
+    }
 }
 
 test "tracking which items were evaluated takes memory in proportion to the array" {

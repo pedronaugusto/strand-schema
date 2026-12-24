@@ -27,7 +27,8 @@ Out, by decision:
 
 `Limits` bound what a hostile schema or instance can buy: the schema's bytes and
 subschemas, the reference chain, the depth, the evaluation's frames and state, its patterns'
-search caches, a number's exponent, and the errors kept.
+search caches, a number's exponent, what strand reads and allocates of an instance, and the
+errors kept.
 
 ## Validation
 
@@ -42,8 +43,15 @@ value's end from its checks and its children's. What is held for a value is give
 when the next one as deep begins, so the evaluator's memory is that of the values open at
 once, and the search caches of the patterns run, which are kept while they fit in
 `Limits.patterns` and all given back where the next does not. The text strand decodes, and the values it reads whole for `const`, `enum` and
-`uniqueItems`, stay in the caller's scratch within strand's own limit on what a parse
-allocates.
+`uniqueItems`, stay in the caller's scratch within `Limits.allocation`.
+
+strand reads the instance within limits of its own, and each is a `Limits` field or the
+instance's length: its bytes, and those of a string, a name or a number in it, are bounded by
+that length alone, which is the caller's; the values read (`Limits.items`), what is allocated
+(`Limits.allocation`) and the work (`Limits.work`) by those fields, or by what a document of
+that length needs where it is more. So an instance is read under the defaults whatever its
+length, and only what repeats some of it, YAML's aliases or `uniqueItems` inside
+`uniqueItems`, can pass them.
 
 Numbers compare as exact decimals, digits and a power of ten, never as doubles. Each is
 read by its value in every spelling its format allows: a sign of either kind, a bare

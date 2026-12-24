@@ -47,6 +47,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An instance is read whatever its length: one past 16 MiB, a string past 8 MiB, a number past
+  1 KiB or a container of more than 1,048,576 values was refused by strand's default limits,
+  which no option raised. `Limits.items`, `Limits.allocation` and `Limits.work` are strand's
+  bounds on the values it reads, what it allocates and its work, with its defaults, each raised
+  to what the instance's length needs.
 - The search caches of the patterns a validation runs take at most `Limits.patterns`, 16 MiB by
   default, however many patterns a schema has: each took some 4 MiB of the scratch, counted by no
   limit. A pattern whose cache alone is past it is `error.TooLarge` from `Schema.compile`, and one

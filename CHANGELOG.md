@@ -22,30 +22,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What a validation gives in `.downgraded` beside `true` is what the verdict rests on: the list is
   empty where the instance is valid whatever the keywords left unchecked would say, as for a
   `pattern` over a number, or in one branch of an `anyOf` with another that is valid.
-
-### Changed
-
-- **Breaking:** `Schema.compile` and `Schema.validate` take the document and the instance as
+- `Schema.compile` and `Schema.validate` take the document and the instance as
   `[]const u8`: pass the text, with no `.init(...)` around it.
-- **Breaking:** `Schema.Diagnostic` is `Schema.Diagnostics`, with what it held
+- `Schema.Diagnostic` is `Schema.Diagnostics`, with what it held
   (`Schema.Diagnostic.what`, `Schema.Diagnostic.location`, `Schema.Diagnostic.buffer`,
   `Schema.Diagnostic.len`): `Schema.Options.diagnostics` points to one.
-- **Breaking:** `Schema.validate` takes `Schema.ValidateOptions`, and `Schema.Output`,
+- `Schema.validate` takes `Schema.ValidateOptions`, and `Schema.Output`,
   `Schema.Report` and `Schema.Errors` are gone: `.{ .flag = null }` is `.{}`,
   `.{ .flag = &report }` is `.{ .downgraded = &passed }` and `.{ .basic = &errors }` is
   `.{ .errors = &errors, .downgraded = &passed }`, each a pointer to a slice. The two are
   independent, and both are empty where the validation fails (`Schema.Output.flag`,
   `Schema.Output.basic`, `Schema.Report.downgraded`, `Schema.Errors.records`,
   `Schema.Errors.downgraded`).
-- **Breaking:** `Schema.validate` returns `Schema.ValidateError(Format)`, a named error set.
-- `Schema.compile` and `Schema.validate` also read `strand.json.jsonc`, `strand.json.json5` and
-  a `strand.json.Reading`.
-- A number is read by its value in every spelling its format allows, in an instance and in a
-  schema: `0x10`, `0o20`, `0b1_0000`, `.5`, `5.`, `+1`, `007`, `0x1.8p3`. A spelling JSON does
-  not have was `error.TooLarge` in an instance and `error.Invalid` in a schema. The digits a
-  power of two (`0x1p4000`) has past its spelling are bounded where they are held, by
-  `Limits.state` in an instance and `Limits.schema_bytes` in a schema.
-- **Breaking:** a NaN or an infinity is `error.UnsupportedValue` from `Schema.compile` and
+- `Schema.validate` returns `Schema.ValidateError(Format)`, a named error set.
+- A NaN or an infinity is `error.UnsupportedValue` from `Schema.compile` and
   `Schema.validate` in every format, where it was `error.TooLarge`, `error.UnexpectedType` or
   `error.Invalid` by the format. A ZON literal that is no number is `error.SyntaxError` from
   `Schema.validate`, where it was `error.TooLarge`. A `switch` that names every error of
@@ -53,9 +43,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   too, where it was `error.Invalid` from the last two. A YAML schema with a tag the core schema
   lacks is that error from `Schema.compile` as well. `canonical.Error` is the error set of
   `canonical.encode`, `canonical.encodeAlloc`, `canonical.number` and `canonical.string`.
-- **Breaking:** `Decimal.parse` reads those spellings too, and takes a buffer of
+- `Decimal.parse` reads a number in every spelling a format has (under Changed), and takes a buffer of
   `Decimal.room(text, max_exponent)` bytes, where it took one of the text's length.
   `canonical.number` reads them too.
+
+### Changed
+
+- `Schema.compile` and `Schema.validate` also read `strand.json.jsonc`, `strand.json.json5` and
+  a `strand.json.Reading`.
+- A number is read by its value in every spelling its format allows, in an instance and in a
+  schema: `0x10`, `0o20`, `0b1_0000`, `.5`, `5.`, `+1`, `007`, `0x1.8p3`. A spelling JSON does
+  not have was `error.TooLarge` in an instance and `error.Invalid` in a schema. The digits a
+  power of two (`0x1p4000`) has past its spelling are bounded where they are held, by
+  `Limits.state` in an instance and `Limits.schema_bytes` in a schema.
 
 ### Fixed
 

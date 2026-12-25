@@ -8,12 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- `Program.Op`'s `additional_properties` has no `names`: a member `properties` names has a
+- `Program.Op.additional_properties` has no `names`: a member `properties` names has a
   `property` in `Program.NodeInfo.names`, which holds every name the node's keywords mention.
-- `Program.NodeInfo.location` is `place`: write `info.place.absolute(gpa, info.base, null)` for
-  the location. `registry.Scope` has the same `place` where it had `parent`, `path` and
-  `resource`, `Registry.anchors` is keyed by a `registry.AnchorName`, and `Registry.pointerOf`
-  is gone.
+- `Program.NodeInfo` has a `place` for its `Program.NodeInfo.location`: write
+  `info.place.absolute(gpa, info.base, null)` for the location. `registry.Scope` has the same
+  `place` where it had `registry.Scope.parent`, `registry.Scope.path` and
+  `registry.Scope.resource`, `registry.Registry.anchors` is keyed by a `registry.AnchorName`, and
+  `registry.Registry.pointerOf` is gone.
 - `Program.Op` has two new tags, `unchecked_pattern` and `unchecked_members`: a `pattern`, and a
   `patternProperties` or the `additionalProperties` beside one, left unchecked under
   `.unsupported_pattern = .downgrade`. A switch over every tag names them too. Each holds its
@@ -26,12 +27,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** `Schema.compile` and `Schema.validate` take the document and the instance as
   `[]const u8`: pass the text, with no `.init(...)` around it.
-- **Breaking:** `Schema.Diagnostic` is `Schema.Diagnostics`.
-- **Breaking:** `Schema.validate` takes `Schema.ValidateOptions`, and `Output`, `Report` and
-  `Errors` are gone: `.{ .flag = null }` is `.{}`, `.{ .flag = &report }` is
-  `.{ .downgraded = &passed }` and `.{ .basic = &errors }` is
+- **Breaking:** `Schema.Diagnostic` is `Schema.Diagnostics`, with what it held
+  (`Schema.Diagnostic.what`, `Schema.Diagnostic.location`, `Schema.Diagnostic.buffer`,
+  `Schema.Diagnostic.len`): `Schema.Options.diagnostics` points to one.
+- **Breaking:** `Schema.validate` takes `Schema.ValidateOptions`, and `Schema.Output`,
+  `Schema.Report` and `Schema.Errors` are gone: `.{ .flag = null }` is `.{}`,
+  `.{ .flag = &report }` is `.{ .downgraded = &passed }` and `.{ .basic = &errors }` is
   `.{ .errors = &errors, .downgraded = &passed }`, each a pointer to a slice. The two are
-  independent, and both are empty where the validation fails.
+  independent, and both are empty where the validation fails (`Schema.Output.flag`,
+  `Schema.Output.basic`, `Schema.Report.downgraded`, `Schema.Errors.records`,
+  `Schema.Errors.downgraded`).
 - **Breaking:** `Schema.validate` returns `Schema.ValidateError(Format)`, a named error set.
 - `Schema.compile` and `Schema.validate` also read `strand.json.jsonc`, `strand.json.json5` and
   a `strand.json.Reading`.
@@ -43,9 +48,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a NaN or an infinity is `error.UnsupportedValue` from `Schema.compile` and
   `Schema.validate` in every format, where it was `error.TooLarge`, `error.UnexpectedType` or
   `error.Invalid` by the format. A ZON literal that is no number is `error.SyntaxError` from
-  `Schema.validate`, where it was `error.TooLarge`.
+  `Schema.validate`, where it was `error.TooLarge`. A `switch` that names every error of
+  `Schema.CompileError`, `Decimal.ParseError` or `canonical.Error` names `error.UnsupportedValue`
+  too, where it was `error.Invalid` from the last two. `canonical.Error` is the error set of
+  `canonical.encode`, `canonical.encodeAlloc`, `canonical.number` and `canonical.string`.
 - **Breaking:** `Decimal.parse` reads those spellings too, and takes a buffer of
   `Decimal.room(text, max_exponent)` bytes, where it took one of the text's length.
+  `canonical.number` reads them too.
 
 ### Fixed
 

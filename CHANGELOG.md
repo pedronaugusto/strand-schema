@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Breaking
 
 - `Program.Op.additional_properties` has no `names`: a member `properties` names has a
@@ -49,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pins strand 0.18.0, aegis 0.6.0, xenoglyph 0.7.0, uplink 0.13.0, spectra 0.2.0 and almanac 0.2.0.
 - `Schema.compile` and `Schema.validate` also read `strand.json.jsonc`, `strand.json.json5` and
   a `strand.json.Reading`.
 - A number is read by its value in every spelling its format allows, in an instance and in a

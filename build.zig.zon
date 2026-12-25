@@ -1,6 +1,6 @@
 .{
     .name = .strand_schema,
-    .version = "0.1.3",
+    .version = "0.2.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xabbce5e723a695fd,
     .paths = .{
@@ -18,34 +18,34 @@
         // The core it validates over: the events an instance streams, and
         // the formats that read one.
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.2#9d79523260da3c3ceac2eb670c17651ef39d316e",
-            .hash = "strand-0.16.2-8LNWVgnXJwCVOB1XcowXouHSNxRlq8E1YbWf2ge4nXaS",
+            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.18.0#4e0b907283c00102a47c93d35e267bc57d62c9c8",
+            .hash = "strand-0.18.0-8LNWVrbVLgD47VgbbYkn6YctdLeqXcQ-i05CLxpNoPgS",
         },
         .aegis = .{
-            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.1#1114a8af2ebaa48bee6aa21ba89f077ed6ea65a0",
-            .hash = "aegis-0.5.1-rsxourZqDgA5PtZgqxWGXDk3Pi5lhNR_x5RuATjKxETM",
+            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.6.0#4316d55f13214f2c2ede08677e947c0dd57b1993",
+            .hash = "aegis-0.6.0-rsxouhplDwC0BU9owGD90dg7gLVM0sOEkevGPTkI4kAM",
         },
         // IDNA2008 for `idn-hostname` and `idn-email`.
         .xenoglyph = .{
-            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.6.3#499a3ff84764b9f3db0c8dabc151cab5136a0d79",
-            .hash = "xenoglyph-0.6.3-YKXZldERVABrnElqKXm5llsRz36YTy6jVlCqX4Bs_ezF",
+            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.7.0#3190e60975bc8a9c08d324f67b39a3fda305a901",
+            .hash = "xenoglyph-0.7.0-YKXZlavtVAB6pmuN3KbaWMenwpvPO875_wwy9AisxuC3",
         },
         // uplink's codecs, `uplink.wire`: RFC 3986 and 3987 for URI
         // references and the URI and IRI formats.
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.12.3#8fa38073f8306e6903c53ddfe99981e8e4ea05e3",
-            .hash = "uplink-0.12.3-0eVSJtIEJACOzJGlz_VWm2zRZzx0qLQpdjNEhfuLUUsK",
+            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.13.0#f8c5e11d2d43a4b052588fc7e05bec382d57856a",
+            .hash = "uplink-0.13.0-0eVSJiyrKQAd8y6VhQgEdz0FtSIyIGnuI6umHwMVczpD",
         },
         // ECMAScript patterns in linear time: `pattern`,
         // `patternProperties` and the `regex` format.
         .spectra = .{
-            .url = "git+https://github.com/pedronaugusto/spectra?ref=v0.1.1#ef2fbee04d4f133889cd9793b4386cf33162435c",
-            .hash = "spectra-0.1.1-t6DGCOoZDgBZlGgamwAt5IcDvO8Wsda76VfZkrUJ0cL6",
+            .url = "git+https://github.com/pedronaugusto/spectra?ref=v0.2.0#967d53bd4582a845408ec445a08de48d7f502a8b",
+            .hash = "spectra-0.2.0-t6DGCAuKDwAmenYKcTll4wjC2-n0rCRaXZLlgvOK9EFk",
         },
         // RFC 3339's grammar: `date-time`, `date`, `time` and `duration`.
         .almanac = .{
-            .url = "git+https://github.com/pedronaugusto/almanac?ref=v0.1.1#540c474041e3afbeba21dffe5b136056b435e960",
-            .hash = "almanac-0.1.1-sQeSOUaGCgA4V_t2vKO005iL4P9BT7VdnXfUPK6L5wCr",
+            .url = "git+https://github.com/pedronaugusto/almanac?ref=v0.2.0#d8a8eb057e09c724f58026406d9ccbe5161da7fb",
+            .hash = "almanac-0.2.0-sQeSOfw7CwAoYZWgupQ4D2dHlJkdWIvXzDiuORnYuF_N",
         },
     },
     .dev_dependencies = .{
@@ -56,8 +56,8 @@
             .lazy = true,
         },
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.3#6f72708d7d75a810dc9b33bd6d8ebba476647ab9",
-            .hash = "shakedown-0.8.3-BR8U4zqoIADizT7FXO9_DKEk-XIkExhQkcpBoZRGcwCO",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.10.0#d137824dd090c7e01769463bc2db44d0ca7431eb",
+            .hash = "shakedown-0.10.0-BR8U43U2JAAJ67hJ1SHjx5Cg4-jT3CyqMGTdqTLFIVUM",
         },
     },
     .tools = .{

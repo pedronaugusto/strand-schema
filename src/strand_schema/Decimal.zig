@@ -219,7 +219,7 @@ const Binary = struct {
             if (c == '_' or c == '.') continue;
             const digit = std.fmt.charToDigit(c, 16) catch aegis.assert.never("scan read every digit");
             const low: u3 = if (end == n.digits.len) n.low else 0;
-            chunk = chunk << (n.width - low) | digit >> low;
+            chunk = (chunk << (n.width - low)) | (digit >> low);
             held += n.width - low;
             if (held > 28) {
                 whole.scale(@as(u64, 1) << held, chunk);

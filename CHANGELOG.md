@@ -50,7 +50,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `error.Invalid` by the format. A ZON literal that is no number is `error.SyntaxError` from
   `Schema.validate`, where it was `error.TooLarge`. A `switch` that names every error of
   `Schema.CompileError`, `Decimal.ParseError` or `canonical.Error` names `error.UnsupportedValue`
-  too, where it was `error.Invalid` from the last two. `canonical.Error` is the error set of
+  too, where it was `error.Invalid` from the last two. A YAML schema with a tag the core schema
+  lacks is that error from `Schema.compile` as well. `canonical.Error` is the error set of
   `canonical.encode`, `canonical.encodeAlloc`, `canonical.number` and `canonical.string`.
 - **Breaking:** `Decimal.parse` reads those spellings too, and takes a buffer of
   `Decimal.room(text, max_exponent)` bytes, where it took one of the text's length.

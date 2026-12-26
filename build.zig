@@ -104,6 +104,13 @@ pub fn dev(b: *std.Build, tools: type) void {
     validate_smoke.addArg("--smoke");
     test_step.dependOn(&validate_smoke.step);
 
+    // A project that depends on strand_schema by path, with only the packages
+    // it needs: the build a consumer gets, strand reached through the module.
+    tools.preflight.addConsumerCheck(b, p, .{
+        .package = "strand_schema",
+        .modules = &.{"strand_schema"},
+        .program = p.path("ci/consumer.zig"),
+    });
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
         .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },
@@ -115,13 +122,6 @@ pub fn dev(b: *std.Build, tools: type) void {
             .target = target,
             .optimize = optimize,
         },
-    });
-    // A project that depends on strand_schema by path, with only the packages
-    // it needs: the build a consumer gets, strand reached through the module.
-    tools.preflight.addConsumerCheck(b, p, .{
-        .package = "strand_schema",
-        .modules = &.{"strand_schema"},
-        .program = p.path("ci/consumer.zig"),
     });
 }
 

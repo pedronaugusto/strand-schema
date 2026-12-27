@@ -498,6 +498,7 @@ test "a NaN or an infinity is refused by name, in an instance and in a schema" {
     // No schema applies to `b`, and what it says decides nothing.
     try testing.expect(try s.validate(testing.io, a, strand.json.json5, "{a: 1, b: NaN}", .{}));
     try testing.expect(try s.validate(testing.io, a, strand.json, "{\"b\": 1e5000}", .{}));
+    const unsupported = "a NaN or an infinity, which JSON has no number for, or a YAML node under a tag its core schema lacks";
     inline for (.{
         .{ strand.json.json5, "{minimum: Infinity}", "minimum" },
         .{ strand.json.json5, "{enum: [1, NaN]}", "enum" },
@@ -508,8 +509,12 @@ test "a NaN or an infinity is refused by name, in an instance and in a schema" {
         var d: Diagnostics = .{};
         try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, case[0], case[1], .{ .diagnostics = &d }));
         try testing.expectEqualStrings("urn:strand:schema#/" ++ case[2], d.location());
-        try testing.expectEqualStrings("a NaN or an infinity, which JSON has no number for", d.what);
+        try testing.expectEqualStrings(unsupported, d.what);
     }
+    // A YAML node under a tag the core schema lacks is no number, and the same words name it.
+    var d: Diagnostics = .{};
+    try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, strand.yaml, "const: !celsius 21", .{ .diagnostics = &d }));
+    try testing.expectEqualStrings(unsupported, d.what);
     // Where the format's own number has no JSON spelling, before any keyword is read.
     try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, strand.cbor, "\xa1\x67minimum\xf9\x7c\x00", .{}));
 }

@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `Diagnostics.what` for `error.UnsupportedValue` names every value it is given for: beside a NaN and an infinity, a YAML
+  node under a tag its core schema lacks. It spoke of numbers alone.
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed

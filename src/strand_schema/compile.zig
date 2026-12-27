@@ -118,7 +118,7 @@ pub fn refuse(options: Options, err: Error) Error {
 fn reason(err: Error) []const u8 {
     return switch (err) {
         error.Invalid => "not a schema its draft allows",
-        error.UnsupportedValue => "a NaN or an infinity, which JSON has no number for",
+        error.UnsupportedValue => "a NaN or an infinity, which JSON has no number for, or a YAML node under a tag its core schema lacks",
         error.UnknownDialect => "a $schema naming no meta-schema strand has or can load",
         error.UnsupportedVocabulary => "a required vocabulary strand does not know",
         error.UnresolvedReference => "a reference to no schema",

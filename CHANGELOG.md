@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Pins uplink 0.15.0.
+
 ### Fixed
 
 - `Diagnostics.what` for `error.UnsupportedValue` names every value it is given for: beside a NaN and an infinity, a YAML

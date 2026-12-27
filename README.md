@@ -67,11 +67,16 @@ std.debug.assert(try schema.validate(io, scratch.allocator(), strand.yaml, yaml,
 ```
 <!-- END GENERATED -->
 
+## Install
+
+Requires Zig 0.17.1. Fetch with
+`zig fetch --save "git+https://github.com/pedronaugusto/strand-schema#v0.2.1"`, and strand beside it
+at the version strand_schema's `build.zig.zon` pins, so that a program builds one strand.
 
 ## Using it
 
 ```zig
-// build.zig.zon: strand_schema and strand, each pinned to a commit.
+// build.zig, with strand_schema and strand in build.zig.zon.
 const strand_schema = b.dependency("strand_schema", .{ .target = target, .optimize = optimize });
 const strand = b.dependency("strand", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("strand_schema", strand_schema.module("strand_schema"));

@@ -47,6 +47,7 @@ pub fn main(init: std.process.Init) !void {
     try causes(io, scratch.allocator(), &schema);
     try ownFormat(gpa, io, scratch.allocator());
     try openapi(gpa, io, scratch.allocator());
+    try entries(gpa, io, scratch.allocator());
 }
 
 /// What a program does with a failure's values: here, a line for each a
@@ -109,4 +110,22 @@ fn openapi(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void
     std.debug.assert(std.mem.eql(u8, errors[0].cause.required[0], "barks"));
 
     // --- README:openapi ---
+}
+
+/// Several schemas of several documents, compiled together.
+fn entries(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void {
+    // --- README:entries ---
+
+    var table: strand_schema.Loader.Table = .{ .documents = &.{
+        .{ .uri = "https://example.com/place", .bytes = "{\"type\": \"object\", \"required\": [\"city\"]}" },
+        .{ .uri = "https://example.com/tools", .bytes = "{\"$defs\": {\"route\": {\"items\": {\"$ref\": \"place\"}, \"minItems\": 2}}}" },
+    } };
+    const place = "https://example.com/place";
+    const route = "https://example.com/tools#/$defs/route";
+    var schemas = try strand_schema.Schema.load(gpa, io, .{ .loader = &table.loader, .entries = &.{ place, route } });
+    defer schemas.deinit();
+    std.debug.assert(try schemas.validate(io, scratch, strand.json, "{\"city\": \"Porto\"}", .{ .entry = schemas.entry(place).? }));
+    std.debug.assert(!try schemas.validate(io, scratch, strand.json, "[{\"city\": \"Porto\"}, {}]", .{ .entry = schemas.entry(route).? }));
+
+    // --- README:entries ---
 }

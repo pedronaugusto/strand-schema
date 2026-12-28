@@ -128,6 +128,24 @@ std.debug.assert(std.mem.eql(u8, errors[0].cause.required[0], "barks"));
 ```
 <!-- END GENERATED -->
 
+Many schemas compile into one, each by a reference: the definitions of one document, or the documents
+of a `Loader.Table`, which holds them by URI and fetches nothing.
+
+<!-- BEGIN GENERATED zig build docs -- entries -->
+```zig
+var table: strand_schema.Loader.Table = .{ .documents = &.{
+    .{ .uri = "https://example.com/place", .bytes = "{\"type\": \"object\", \"required\": [\"city\"]}" },
+    .{ .uri = "https://example.com/tools", .bytes = "{\"$defs\": {\"route\": {\"items\": {\"$ref\": \"place\"}, \"minItems\": 2}}}" },
+} };
+const place = "https://example.com/place";
+const route = "https://example.com/tools#/$defs/route";
+var schemas = try strand_schema.Schema.load(gpa, io, .{ .loader = &table.loader, .entries = &.{ place, route } });
+defer schemas.deinit();
+std.debug.assert(try schemas.validate(io, scratch, strand.json, "{\"city\": \"Porto\"}", .{ .entry = schemas.entry(place).? }));
+std.debug.assert(!try schemas.validate(io, scratch, strand.json, "[{\"city\": \"Porto\"}, {}]", .{ .entry = schemas.entry(route).? }));
+```
+<!-- END GENERATED -->
+
 ## Install
 
 Requires Zig 0.17.1. Fetch with

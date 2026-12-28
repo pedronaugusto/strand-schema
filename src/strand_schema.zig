@@ -43,4 +43,5 @@ test {
     _ = @import("strand_schema/suite_test.zig");
     _ = @import("strand_schema/evaluate_test.zig");
     _ = @import("strand_schema/drafts_test.zig");
+    _ = @import("strand_schema/entries_test.zig");
 }

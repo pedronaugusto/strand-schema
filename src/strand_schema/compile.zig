@@ -37,6 +37,12 @@ pub const Options = struct {
     loader: ?*Loader = null,
     /// The URI the document was read from, its base when it has no `$id`.
     retrieval: ?[]const u8 = null,
+    /// Where validations may start, as references resolved against the
+    /// document's base: `#/components/schemas/Pet`, `#anchor`, a document's
+    /// URI, `#` for the document itself. Each is compiled with what it reaches,
+    /// and nothing else is: where any is given the document is itself read as a
+    /// schema only if `#` is among them. `Schema.entry` finds one again.
+    entries: []const []const u8 = &.{},
     limits: Limits = .{},
     /// Where a schema failed to compile, and why.
     diagnostics: ?*Diagnostics = null,
@@ -103,8 +109,9 @@ pub const Diagnostics = struct {
 };
 
 /// The program compiled from `root`, read from `options.retrieval`, its
-/// documents and the program's memory on `arena`.
-pub fn compile(arena: std.mem.Allocator, io: std.Io, root: *const Value, options: Options) Error!Program {
+/// documents and the program's memory on `arena`. With no `root` there is
+/// what `options.entries` names, at least one, from the loader.
+pub fn compile(arena: std.mem.Allocator, io: std.Io, root: ?*const Value, options: Options) Error!Program {
     var r: Registry = .init(arena, io, options.loader, options.limits);
     var c: Compiler = .{ .arena = arena, .registry = &r, .limits = options.limits, .options = options };
     return c.run(root, options) catch |err| {
@@ -170,9 +177,8 @@ const Compiler = struct {
     /// numbers have past their spelling, and the locations of its downgrades.
     held: usize = 0,
 
-    fn run(c: *Compiler, root: *const Value, options: Options) Error!Program {
-        const start = try c.registry.add(options.retrieval, root, options.dialect orelse .draft2020_12);
-        const first = try c.applied(start);
+    fn run(c: *Compiler, root: ?*const Value, options: Options) Error!Program {
+        const entries = try c.starts(root, options);
         try c.drain();
         // The schemas a dynamic search may land on, each compiled.
         while (true) {
@@ -193,7 +199,26 @@ const Compiler = struct {
             if (scope.recursive_anchor) try recursive.append(c.arena, .{ .base = scope.base, .node = c.nodeAt(i) });
         }
         try c.checkCycles(dynamic.items, recursive.items);
-        return .{ .nodes = c.nodes.items, .instructions = c.instructions.items, .root = first, .dynamic_anchors = dynamic.items, .recursive_roots = recursive.items, .downgrades = c.downgrades.items };
+        return .{ .nodes = c.nodes.items, .instructions = c.instructions.items, .root = entries[0].node, .entries = if (options.entries.len > 0) entries else &.{}, .dynamic_anchors = dynamic.items, .recursive_roots = recursive.items, .downgrades = c.downgrades.items };
+    }
+
+    /// The nodes validations may start at, the first where none is chosen:
+    /// `root` where the options name no other.
+    fn starts(c: *Compiler, root: ?*const Value, options: Options) Error![]const Program.Entry {
+        const d = options.dialect orelse .draft2020_12;
+        const document: ?registry.Target = if (root) |r| try c.registry.add(options.retrieval, r, d) else null;
+        const out = try c.arena.alloc(Program.Entry, @max(1, options.entries.len));
+        if (options.entries.len == 0) {
+            out[0] = .{ .reference = "", .node = try c.applied(document orelse return error.UnresolvedReference) };
+            return out;
+        }
+        const base = if (document) |t| t.scope.base else options.retrieval orelse registry.default_base;
+        const read_as = if (document) |t| t.scope.dialect else d;
+        for (options.entries, out) |reference_text, *entry| {
+            const target = try c.registry.lookup(base, reference_text, read_as);
+            entry.* = .{ .reference = try c.arena.dupe(u8, reference_text), .node = try c.applied(target) };
+        }
+        return out;
     }
 
     /// The node at position `i` among those made so far.
@@ -1052,19 +1077,22 @@ test "vocabularies: a custom meta-schema's $vocabulary decides which keywords ar
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const a = state.allocator();
-    var table: TableLoader = .{ .documents = &.{
+    var table: Loader.Table = .{ .documents = &.{
         .{
-            "http://localhost:1234/no-validation.json",
+            .uri = "http://localhost:1234/no-validation.json",
+            .bytes =
             \\{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "http://localhost:1234/no-validation.json",
             \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/applicator": true, "https://json-schema.org/draft/2020-12/vocab/core": true}}
         },
         .{
-            "http://localhost:1234/custom-required.json",
+            .uri = "http://localhost:1234/custom-required.json",
+            .bytes =
             \\{"$schema": "https://json-schema.org/draft/2020-12/schema",
             \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "http://example.com/vocab/custom": true}}
         },
         .{
-            "http://localhost:1234/custom-optional.json",
+            .uri = "http://localhost:1234/custom-optional.json",
+            .bytes =
             \\{"$schema": "https://json-schema.org/draft/2020-12/schema",
             \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/validation": true, "http://example.com/vocab/custom": false}}
         },
@@ -1092,25 +1120,12 @@ test "a diagnostic names the keyword where compiling stopped" {
     try expect.failure(error.UnresolvedReference, compiled(a, "{\"$id\": \"http://e.com/s\", \"$ref\": \"other.json\"}", .{ .diagnostics = &d }));
     try testing.expectEqualStrings("http://e.com/other.json", d.location());
     // Two schemas with one URI, in a document read after its meta-schema was.
-    var table: TableLoader = .{ .documents = &.{.{ "http://e.com/meta.json", "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\"}" }} };
+    var table: Loader.Table = .{ .documents = &.{.{ .uri = "http://e.com/meta.json", .bytes = "{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\"}" }} };
     try expect.failure(error.Invalid, compiled(a,
         \\{"$schema": "http://e.com/meta.json", "$defs": {"a": {"$id": "x"}, "b": {"$id": "x"}}}
     , .{ .diagnostics = &d, .loader = &table.loader, .retrieval = "http://e.com/s.json" }));
     try testing.expectEqualStrings("http://e.com/s.json", d.location());
 }
-
-/// A loader over a table of URIs and documents.
-const TableLoader = struct {
-    loader: Loader = .{ .vtable = &.{ .load = load } },
-    documents: []const [2][]const u8,
-
-    fn load(l: *Loader, gpa: std.mem.Allocator, io: std.Io, wanted: []const u8) Loader.LoadError![]const u8 {
-        _ = io;
-        const self: *TableLoader = @fieldParentPtr("loader", l);
-        for (self.documents) |d| if (std.mem.eql(u8, d[0], wanted)) return gpa.dupe(u8, d[1]);
-        return error.NotFound;
-    }
-};
 
 test "any graph of references: refused exactly when one applies a schema again in place" {
     const shakedown = @import("shakedown");

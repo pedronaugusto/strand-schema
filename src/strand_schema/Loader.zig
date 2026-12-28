@@ -1,5 +1,5 @@
 //! Where a compile gets a document no schema it has holds: the caller's, by
-//! URI, through a file, uplink, or a table. strand fetches nothing itself. A
+//! URI, through a file, uplink, or a `Table` of them. strand fetches nothing itself. A
 //! loader embeds this and recovers itself with `@fieldParentPtr`.
 const std = @import("std");
 
@@ -22,6 +22,28 @@ pub const LoadError = error{
     OutOfMemory,
     /// The document was there and reading it failed.
     ReadFailed,
+};
+
+/// A loader over documents the caller has, each found by the URI given for it:
+/// schemas that refer to one another, with nothing fetched. A document's own
+/// `$id` names it once it is read, and does not find it. The documents are the
+/// caller's until the compile returns.
+pub const Table = struct {
+    loader: Loader = .{ .vtable = &.{ .load = find } },
+    documents: []const Document,
+
+    pub const Document = struct {
+        /// Absolute, with no fragment.
+        uri: []const u8,
+        /// JSON.
+        bytes: []const u8,
+    };
+
+    fn find(l: *Loader, gpa: std.mem.Allocator, _: std.Io, uri: []const u8) LoadError![]const u8 {
+        const self: *Table = @fieldParentPtr("loader", l);
+        for (self.documents) |d| if (std.mem.eql(u8, d.uri, uri)) return gpa.dupe(u8, d.bytes);
+        return error.NotFound;
+    }
 };
 
 /// The document at `uri`, from the loader's own `load`.

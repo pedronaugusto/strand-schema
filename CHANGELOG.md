@@ -36,6 +36,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - OpenAPI 3.0's schema object, by `Schema.Options.dialect` alone: `nullable`, and `discriminator` with its
   `mapping`. An object is what the branch it names makes of it, and `output.Cause.discriminator` says
   where it names none.
+- `Schema.Options.entries`: many starts in one schema, each a reference (`#/components/schemas/Pet`), with
+  what they share compiled once. `Schema.entry` finds one and `Schema.ValidateOptions.entry` takes it.
+- `Loader.Table`, a loader over documents by URI, and `Schema.load`, which compiles entries of a loader's
+  documents with no document of its own.
 - `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.
 
 ## [0.2.2] - 2026-12-28

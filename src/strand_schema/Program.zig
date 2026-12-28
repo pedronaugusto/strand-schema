@@ -20,8 +20,11 @@ pub const Node = aegis.handle.Index(Program, u32);
 
 nodes: []const NodeInfo,
 instructions: []const Instruction,
-/// The node a validation starts at.
+/// The node a validation starts at where it names none.
 root: Node,
+/// The starts asked for (`Options.entries`), in their order; `root` is the
+/// first of them.
+entries: []const Entry = &.{},
 /// Each `$dynamicAnchor` (2020-12), by the resource it is in and its name:
 /// where a searching `$dynamicRef` may land.
 dynamic_anchors: []const DynamicAnchor = &.{},
@@ -35,6 +38,9 @@ downgrades: []const Downgrade = &.{},
 /// A keyword left unchecked: its absolute location, and the construct
 /// spectra named.
 pub const Downgrade = struct { location: []const u8, construct: []const u8 };
+
+/// A start, by the reference it was asked for with.
+pub const Entry = struct { reference: []const u8, node: Node };
 
 pub const DynamicAnchor = struct { base: []const u8, name: []const u8, node: Node };
 pub const RecursiveRoot = struct { base: []const u8, node: Node };

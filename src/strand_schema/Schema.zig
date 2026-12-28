@@ -32,6 +32,9 @@ pub const ValidateOptions = struct {
     /// the instance is valid whatever they say. `false` holds whatever they say,
     /// and `errors` cannot tell their failures.
     downgraded: ?*[]const Downgrade = null,
+    /// The schema the instance is held to, from this one's own `entry`: the
+    /// first of `Options.entries`, or the document, when null.
+    entry: ?Program.Node = null,
 };
 
 /// The keywords left unchecked under `.downgrade`, with their locations and
@@ -62,12 +65,8 @@ limits: Limits,
 /// there is `error.UnsupportedValue`.
 pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, document: []const u8, options: Options) CompileError!Schema {
     if (aegis.units.Bytes(usize).fromRaw(document.len).compare(options.limits.schema_bytes) == .gt) return compiler.refuse(options, error.TooLarge);
-    const arena = try gpa.create(std.heap.ArenaAllocator);
-    arena.* = .init(gpa);
-    errdefer {
-        arena.deinit();
-        gpa.destroy(arena);
-    }
+    const arena = try newArena(gpa);
+    errdefer free(arena);
     const a = arena.allocator();
     const root = try a.create(strand.json.Value);
     // The parse borrows what it reads, so it reads the schema's own copy.
@@ -75,6 +74,37 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     root.* = Format.parseLeaky(strand.json.Value, a, owned, .{ .limits = options.limits.document(owned.len) }) catch |err|
         return compiler.refuse(options, if (err == error.UnsupportedValue) error.UnsupportedValue else registry.unparsed(err));
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
+}
+
+/// The schemas `options.entries` names, compiled into one with no document of
+/// its own: each is in a document that `options.loader` has or strand does. A
+/// reference that is not absolute is resolved against `options.retrieval`.
+/// With no entry there is no schema: `error.UnresolvedReference`.
+pub fn load(gpa: std.mem.Allocator, io: std.Io, options: Options) CompileError!Schema {
+    if (options.entries.len == 0) return compiler.refuse(options, error.UnresolvedReference);
+    const arena = try newArena(gpa);
+    errdefer free(arena);
+    return .{ .arena = arena, .program = try compiler.compile(arena.allocator(), io, null, options), .limits = options.limits };
+}
+
+/// Where a validation starts for `reference`, one of the `Options.entries` this
+/// was compiled with, spelled as it was there; null for any other.
+/// `ValidateOptions.entry` takes it.
+pub fn entry(s: *const Schema, reference: []const u8) ?Program.Node {
+    for (s.program.entries) |e| if (std.mem.eql(u8, e.reference, reference)) return e.node;
+    return null;
+}
+
+fn newArena(gpa: std.mem.Allocator) error{OutOfMemory}!*std.heap.ArenaAllocator {
+    const arena = try gpa.create(std.heap.ArenaAllocator);
+    arena.* = .init(gpa);
+    return arena;
+}
+
+fn free(arena: *std.heap.ArenaAllocator) void {
+    const gpa = arena.child_allocator;
+    arena.deinit();
+    gpa.destroy(arena);
 }
 
 /// Whether `instance`, in `Format`, is valid: streamed through the program
@@ -112,7 +142,7 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
         e.close(at);
         aegis.assert.invariant(e.depth == 0 and e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
     }
-    try e.open(at, &.{.{ .node = s.program.root, .scope = null }});
+    try e.open(at, &.{.{ .node = options.entry orelse s.program.root, .scope = null }});
     const parsing: Format.ParseOptions = .{ .limits = s.limits.instance(instance.len) };
     if (at.wantsEncoding(&s.program)) {
         // The root's own `const` or `enum`: the instance read whole once.
@@ -154,9 +184,7 @@ fn downgradesOf(s: *const Schema, e: *const evaluate.Evaluator) error{OutOfMemor
 }
 
 pub fn deinit(s: *Schema) void {
-    const gpa = s.arena.child_allocator;
-    s.arena.deinit();
-    gpa.destroy(s.arena);
+    free(s.arena);
     s.* = undefined;
 }
 

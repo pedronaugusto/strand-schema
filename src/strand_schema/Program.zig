@@ -77,6 +77,18 @@ pub const NodeInfo = struct {
     names: Names = .empty,
     /// How many of them `seen` numbers.
     seen: u32 = 0,
+    /// The members that annotate a value it is valid against as they stand,
+    /// unknown ones among them, in the schema's order.
+    annotations: []const Annotation = &.{},
+};
+
+/// A keyword whose value is an annotation.
+pub const Annotation = struct {
+    /// Its name as a JSON Pointer's token.
+    keyword: []const u8,
+    value: *const strand.json.Value,
+    /// It annotates strings only.
+    of_strings: bool = false,
 };
 
 /// A node's member names, each once, by hash: a member is looked up in time

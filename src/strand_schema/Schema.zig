@@ -15,6 +15,7 @@ const registry = @import("registry.zig");
 pub const Options = compiler.Options;
 pub const Record = output.Record;
 pub const Cause = output.Cause;
+pub const Annotation = output.Annotation;
 
 pub const Downgrade = Program.Downgrade;
 pub const Unknown = Program.Unknown;
@@ -28,6 +29,12 @@ pub const ValidateOptions = struct {
     /// to the verdict, with the values it turned on, up to `Limits.errors`. Null keeps no records, which is
     /// faster.
     errors: ?*[]const Record = null,
+    /// What the keywords of the schemas a valid instance is valid against say
+    /// of it and of the values in it, but `$comment`: those that assert nothing
+    /// (`title`, `default`, `format`, one no draft has), and which members and
+    /// items those that apply schemas did apply one to. Empty for an invalid
+    /// instance. Together they are within `Limits.state`.
+    annotations: ?*[]const Annotation = null,
     /// The keywords left unchecked (`unsupported_pattern = .downgrade`) that
     /// applied to a value of this instance, in the order `downgrades` has them.
     /// Beside `true` they are what the verdict rests on: the list is empty where
@@ -183,7 +190,9 @@ fn Text(comptime Format: type) type {
 fn judge(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, source: anytype, options: ValidateOptions) (evaluate.Error || @TypeOf(source.*).Error)!bool {
     if (options.errors) |out| out.* = &.{};
     if (options.downgraded) |out| out.* = &.{};
-    var e: evaluate.Evaluator = .{ .program = &s.program, .scratch = scratch, .limits = s.limits, .hash_key = undefined, .collect = options.errors != null, .io = io };
+    if (options.annotations) |out| out.* = &.{};
+    const start = options.entry orelse s.program.root;
+    var e: evaluate.Evaluator = .{ .program = &s.program, .root = start, .annotate = options.annotations != null, .scratch = scratch, .limits = s.limits, .hash_key = undefined, .collect = options.errors != null, .io = io };
     io.random(&e.hash_key);
     const at = try e.begin();
     // Every slot and byte of state charged is given back, whatever ended
@@ -192,7 +201,7 @@ fn judge(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, source: anyty
         e.close(at);
         aegis.assert.invariant(e.depth == 0 and e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
     }
-    try e.open(at, &.{.{ .node = options.entry orelse s.program.root, .scope = null }});
+    try e.open(at, &.{.{ .node = start, .scope = null }});
     // The root's own `const` or `enum`, or keyword of the caller's: the
     // instance read whole once.
     const wants = at.wants(&s.program);
@@ -200,11 +209,13 @@ fn judge(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, source: anyty
     try source.read(evaluate.Read{ .e = &e, .at = at });
     const outcome = at.outcome(0);
     const valid = outcome != .invalid;
-    // Both lists are made before either is given, so running out of memory
-    // for the second leaves the first empty too.
+    // Every list is made before one is given, so running out of memory for
+    // the last leaves the others empty too.
     const records: []const Record = if (options.errors != null and !valid) try s.failures(&e, at) else &.{};
     const passed: []const Downgrade = if (options.downgraded != null and outcome != .valid) try s.downgradesOf(&e) else &.{};
+    const annotations: []const Annotation = if (options.annotations != null and valid) try annotationsOf(&e, at) else &.{};
     if (options.errors) |out| out.* = records;
+    if (options.annotations) |out| out.* = annotations;
     if (options.downgraded) |out| out.* = passed;
     return valid;
 }
@@ -217,6 +228,15 @@ fn failures(s: *const Schema, e: *const evaluate.Evaluator, at: *const evaluate.
     const records = try e.scratch.alloc(Record, indices.len);
     for (indices, records) |i, *r| r.* = try e.record(at.failures.items[i]);
     return records;
+}
+
+/// What the instance read at `at` is annotated with, on the validation's
+/// scratch.
+fn annotationsOf(e: *evaluate.Evaluator, at: *const evaluate.Location) evaluate.Error![]const Annotation {
+    const gathered = at.slots.items[at.roots.items[0]].gathered orelse return &.{}; // `true` annotates nothing
+    const annotations = try e.scratch.alloc(Annotation, gathered.notes.items.len);
+    for (gathered.notes.items, annotations) |i, *a| a.* = try e.annotation(at.notes.items[i]);
+    return annotations;
 }
 
 /// The keywords left unchecked that the validation passed, on its scratch.

@@ -287,11 +287,16 @@ const Compiler = struct {
         c.rules = dialect.rules(scope.dialect);
         const hiding = c.rules.ref_alone and member(members, "$ref") != null;
         var ops: std.ArrayList(Program.Instruction) = .empty;
+        var annotations: std.ArrayList(Program.Annotation) = .empty;
         for (members) |*m| {
             const k, const vocabulary = dialect.keyword(scope.dialect, m.key) orelse {
                 if (c.ownKeyword(scope, m.key)) |own| {
                     if (!hiding) try c.ownInstruction(&ops, own, &m.value);
                 } else if (!dialect.hasPlace(scope.dialect, m.key)) try c.unread(m.key, .keyword);
+                // An unknown keyword is an annotation; `definitions` kept by a
+                // later draft holds schemas and is none.
+                if (!hiding and dialect.shape(scope.dialect, m.key) == null)
+                    try annotations.append(c.arena, .{ .keyword = try c.token(m.key), .value = &m.value });
                 continue;
             };
             if (hiding and k != .ref) continue;
@@ -300,9 +305,14 @@ const Compiler = struct {
             const enabled = scope.vocabularies.contains(vocabulary) or (k == .format and scope.vocabularies.contains(.format_assertion));
             if (vocabulary != .core and !enabled) {
                 try c.unread(m.key, .keyword);
+                try annotations.append(c.arena, .{ .keyword = k.name(), .value = &m.value });
                 continue;
             }
             present.set(k, &m.value);
+            const of = dialect.annotates(k) orelse continue;
+            // Without a media type there is no document to hold to it.
+            if (k == .content_schema and member(members, "contentMediaType") == null) continue;
+            try annotations.append(c.arena, .{ .keyword = k.name(), .value = &m.value, .of_strings = of == .strings });
         }
         try c.keywords(&present, scope, &ops);
         std.sort.insertion(Program.Instruction, ops.items, {}, cheaper);
@@ -326,6 +336,7 @@ const Compiler = struct {
         done.count = @intCast(ops.items.len);
         done.names = names;
         done.seen = seen;
+        done.annotations = annotations.items;
         try c.instructions.appendSlice(c.arena, ops.items);
     }
 

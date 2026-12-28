@@ -387,6 +387,9 @@ test "any schema and instance: streaming gives the verdict the specification's t
                 // the same instance.
                 try expect.equal(got, try compiled.validateValue(testing.io, a, value, .{}));
                 try expect.equal(got, try compiled.validateValue(testing.io, a, try std.json.parseFromSliceLeaky(std.json.Value, a, data.items, .{}), .{}));
+                var annotations: []const Schema.Annotation = &.{};
+                try expect.equal(got, try compiled.validate(testing.io, a, strand.json, data.items, .{ .annotations = &annotations }));
+                for (annotations) |n| try testing.expect(got and resolves(value, n.instance_location));
                 // Asked for its errors, it gives the same verdict, and an
                 // invalid one says why, each record's instance location a
                 // value in the instance and its keyword location one in the

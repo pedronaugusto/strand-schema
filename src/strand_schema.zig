@@ -50,4 +50,5 @@ test {
     _ = @import("strand_schema/content_test.zig");
     _ = @import("strand_schema/unknown_test.zig");
     _ = @import("strand_schema/parsed_test.zig");
+    _ = @import("strand_schema/annotation_test.zig");
 }

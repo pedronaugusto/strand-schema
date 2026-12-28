@@ -49,6 +49,7 @@ pub fn main(init: std.process.Init) !void {
     try openapi(gpa, io, scratch.allocator());
     try entries(gpa, io, scratch.allocator());
     try content(gpa, io, scratch.allocator());
+    try annotations(gpa, io, scratch.allocator());
     try unknown(gpa, io);
     try keyword(gpa, io, scratch.allocator());
     try parsed(gpa, io, scratch.allocator());
@@ -202,4 +203,21 @@ fn keyword(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void
     std.debug.assert(!try schema.validate(io, scratch, strand.json, "{\"file\": \"a\", \"url\": \"b\"}", .{}));
 
     // --- README:keyword ---
+}
+
+/// What a schema says of an instance that is valid against it.
+fn annotations(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void {
+    // --- README:annotations ---
+
+    var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"items\": {\"title\": \"A city\"}}", .{});
+    defer schema.deinit();
+    var said: []const strand_schema.Schema.Annotation = &.{};
+    std.debug.assert(try schema.validate(io, scratch, strand.json, "[\"Porto\"]", .{ .annotations = &said }));
+    std.debug.assert(std.mem.eql(u8, said[0].instance_location, "/0"));
+    std.debug.assert(std.mem.eql(u8, said[0].value.string, "A city"));
+
+    var written: std.Io.Writer.Allocating = .init(scratch);
+    try strand_schema.output.write(&written.writer, gpa, .basic, .{ .valid = true, .annotations = said });
+
+    // --- README:annotations ---
 }

@@ -10,7 +10,8 @@
 //! the case, and under `.downgrade` its verdicts are the suite's but where a
 //! `true` names what it left unchecked. `optional/` runs too; the optional cases strand does
 //! not pass are named in `skipped` with their reasons. The suite is fetched by
-//! the build, for the tests alone.
+//! the build, for the tests alone. Its annotation tests run too, each assertion
+//! against what a validation gives.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const strand = @import("strand");
@@ -375,4 +376,61 @@ test "the JSON-Schema-Test-Suite, draft-04, 06, 07, 2019-09 and 2020-12" {
         failed += tally.failed;
     };
     try expect.equal(0, failed);
+}
+
+/// What the suite's location `written`, a fragment of the document, is as an
+/// absolute one: its last resource's, for the one case with resources of their own.
+fn absoluteOf(arena: std.mem.Allocator, schema: Value, written: []const u8) ![]const u8 {
+    const pointer = written[1..];
+    const root = if (schema == .object) member(schema.object, "$id") else null;
+    if (root) |id| if (std.mem.startsWith(u8, pointer, "/$defs/")) {
+        // Each of its `$defs` has the `$id` it is named by.
+        const base = id.string[0 .. std.mem.findScalarLast(u8, id.string, '/').? + 1];
+        const name = pointer["/$defs/".len..];
+        const end = std.mem.findScalar(u8, name, '/') orelse name.len;
+        return arena.print("{s}{s}#{s}", .{ base, name[0..end], name[end..] });
+    };
+    return arena.print("urn:strand:schema#{s}", .{try std.mem.replaceOwned(u8, arena, pointer, "%5E", "^")});
+}
+
+test "every annotation the suite asserts is given, and none it asserts is not, in each draft" {
+    if (suite.files == null) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var asserted: usize = 0;
+    for ([_]Dialect{ .draft4, .draft6, .draft7, .draft2019_09, .draft2020_12 }) |d| for (suite.annotations) |file| {
+        var state: std.heap.ArenaAllocator = .init(gpa);
+        defer state.deinit();
+        const a = state.allocator();
+        const document = try strand.json.parseLeaky(Value, a, file.text, .{ .limits = .sized(file.text.len) });
+        for (member(document.object, "suite").?.array) |case| {
+            if (member(case.object, "compatibility")) |c| if (!compatible(c.string, release(d))) continue;
+            const source = member(case.object, "schema").?;
+            var schema = try Schema.compile(gpa, std.testing.io, strand.json, try text(a, source), .{ .dialect = d });
+            defer schema.deinit();
+            for (member(case.object, "tests").?.array) |t| {
+                var annotations: []const Schema.Annotation = &.{};
+                try std.testing.expect(try schema.validate(std.testing.io, a, strand.json, try text(a, member(t.object, "instance").?), .{ .annotations = &annotations }));
+                for (member(t.object, "assertions").?.array) |assertion| {
+                    const asked = try text(a, assertion);
+                    errdefer std.debug.print("{s} {s} \"{s}\": {s}\n", .{ @tagName(d), file.name, member(case.object, "description").?.string, asked });
+                    const keyword = try a.print("/{s}", .{member(assertion.object, "keyword").?.string});
+                    const expected = member(assertion.object, "expected").?.object;
+                    var given: usize = 0;
+                    for (annotations) |n| {
+                        if (!std.mem.eql(u8, n.instance_location, member(assertion.object, "location").?.string) or !std.mem.endsWith(u8, n.keyword_location, keyword)) continue;
+                        given += 1;
+                        for (expected) |e| {
+                            const location = try a.print("{s}{s}", .{ try absoluteOf(a, source, e.key), keyword });
+                            if (!std.mem.eql(u8, location, n.absolute_keyword_location)) continue;
+                            try std.testing.expectEqualStrings(try text(a, e.value), try text(a, n.value));
+                            break;
+                        } else return error.TestUnexpectedResult;
+                    }
+                    try expect.equal(expected.len, given);
+                    asserted += 1;
+                }
+            }
+        }
+    };
+    try std.testing.expect(asserted > 200);
 }

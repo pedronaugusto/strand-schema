@@ -199,7 +199,25 @@ std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"e30=\"", .{})
 ```
 <!-- END GENERATED -->
 
-An unknown keyword is an annotation, and most are a misspelling. `.unknown_keywords = .report` lists
+What a schema says of a value without asserting it, a title or a default, is an annotation. A
+validation gives them where asked, and `output.write` writes them, or the errors, in the
+specification's own form.
+
+<!-- BEGIN GENERATED zig build docs -- annotations -->
+```zig
+var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"items\": {\"title\": \"A city\"}}", .{});
+defer schema.deinit();
+var said: []const strand_schema.Schema.Annotation = &.{};
+std.debug.assert(try schema.validate(io, scratch, strand.json, "[\"Porto\"]", .{ .annotations = &said }));
+std.debug.assert(std.mem.eql(u8, said[0].instance_location, "/0"));
+std.debug.assert(std.mem.eql(u8, said[0].value.string, "A city"));
+
+var written: std.Io.Writer.Allocating = .init(scratch);
+try strand_schema.output.write(&written.writer, gpa, .basic, .{ .valid = true, .annotations = said });
+```
+<!-- END GENERATED -->
+
+An unknown keyword is an annotation too, and most are a misspelling. `.unknown_keywords = .report` lists
 them.
 
 <!-- BEGIN GENERATED zig build docs -- unknown -->

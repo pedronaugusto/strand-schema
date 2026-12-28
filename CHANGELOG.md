@@ -53,6 +53,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is no keyword of its draft, and each `format` with no recognizer, by location.
 - `Schema.validateValue`: a `strand.json.Value` or a `std.json.Value` already parsed, held to the schema by
   the rules its text is, with the same options. `Schema.ValueError` is what it can fail with.
+- `Schema.ValidateOptions.annotations`: what the schemas a valid instance is valid against say of each value,
+  with the three locations of each keyword. The keywords that assert nothing give their values, those no
+  draft has among them, and those that apply schemas say to which members or items, as 2020-12 has each.
+- `output.write`: a validation's errors or annotations as JSON in 2020-12's `flag`, `basic` or `detailed`
+  output. `Schema.Record.entered` and `Schema.Annotation.entered` name the schemas passed through.
 - `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.
 
 ## [0.2.2] - 2026-12-28

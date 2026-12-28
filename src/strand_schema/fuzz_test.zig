@@ -8,6 +8,7 @@ const strand = @import("strand");
 const shakedown = @import("shakedown");
 const Schema = @import("Schema.zig");
 const Dialect = @import("dialect.zig").Dialect;
+const output = @import("output.zig");
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
@@ -79,6 +80,22 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
             // Parsed already, it is the same instance.
             const tree = strand.json.parseLeaky(strand.json.Value, state.allocator(), instance, .{ .limits = compiled.limits.instance(instance.len) }) catch return;
             try expect.equal(verdict, try compiled.validateValue(testing.io, state.allocator(), tree, .{}));
+            // Asked for its annotations, it gives the same verdict, or meets a
+            // limit, and what it gives is written.
+            var annotations: []const Schema.Annotation = &.{};
+            if (compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .annotations = &annotations })) |annotated| {
+                try expect.equal(verdict, annotated);
+                if (!annotated) try expect.equal(0, annotations.len);
+                var written: std.Io.Writer.Allocating = .init(state.allocator());
+                try output.write(&written.writer, testing.allocator, gen.enumValue(s, output.Format), .{ .valid = annotated, .annotations = annotations });
+                // Units are nested as deep as the references they came through.
+                var reading: strand.core.Limits = .sized(written.written().len);
+                reading.depth = 1024;
+                _ = try strand.json.parseLeaky(strand.json.Value, state.allocator(), written.written(), .{ .limits = reading });
+            } else |err| switch (err) {
+                error.TooLarge, error.TooManyFrames, error.TooDeep => {},
+                else => return err,
+            }
             // Asked for its errors, it gives the same verdict, or meets a limit.
             var errors: []const Schema.Record = &.{};
             const explained = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .errors = &errors }) catch |err| switch (err) {

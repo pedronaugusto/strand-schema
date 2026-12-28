@@ -1,8 +1,13 @@
 //! What a validation says beside its verdict: why an instance is invalid, one
 //! `Record` a failing keyword, each with its `Cause`, the values the failure
-//! turned on in fields a program reads.
+//! turned on in fields a program reads; what a valid one is annotated with, one
+//! `Annotation` a keyword; and either `write`n as JSON in the forms
+//! 2020-12's §12 gives.
 const std = @import("std");
 const strand = @import("strand");
+const Decimal = @import("Decimal.zig");
+const Limits = @import("Limits.zig");
+const Location = @import("Location.zig");
 const Program = @import("Program.zig");
 
 const Value = strand.json.Value;
@@ -19,7 +24,33 @@ pub const Record = struct {
     cause: Cause,
     /// `cause` in a sentence, a long value cut.
     message: []const u8,
+    /// The schemas entered on the way, the first the one validation started at.
+    entered: []const Entered = &.{},
 };
+
+/// What a keyword says of a value that is valid against its schema.
+pub const Annotation = struct {
+    /// The JSON Pointer to the value.
+    instance_location: []const u8,
+    /// The path through the schema to the keyword, references and all.
+    keyword_location: []const u8,
+    /// The keyword's absolute location: its resource's URI and the pointer.
+    absolute_keyword_location: []const u8,
+    /// The keyword's own value; or for one that applies schemas to members the
+    /// names of those it applied one to, for `contains` the positions of the
+    /// items valid against it, and for the others over items how far they
+    /// went, as 2020-12's §10.3 and §11 have each: the last position, or `true`
+    /// for every item.
+    value: Value,
+    /// The schemas entered on the way, the first the one validation started at.
+    entered: []const Entered = &.{},
+};
+
+/// A schema on the way to a keyword that a reference led to, or that has a
+/// URI of its own: the keyword location up to `at` is where it was entered, and
+/// `place.absolute` of `base` where it is. What follows, up to the next, is
+/// the pointer within it. `place` is the schema's.
+pub const Entered = struct { at: usize, base: []const u8, place: *const Location.Place };
 
 /// What a keyword that failed turned on: a field for each kind of failure. A
 /// limit, a name or a value of the schema's is as the schema writes it, and a
@@ -236,6 +267,346 @@ pub const Cause = union(enum) {
         }
     }
 };
+
+/// The forms of 2020-12's §12.4: the verdict alone; each unit in a list; or the
+/// units under the schemas they came through, one with a single unit below it
+/// standing for both. The fourth, `verbose`, is not made.
+pub const Format = enum { flag, basic, detailed };
+
+/// What a validation gave: the verdict, and what was asked for with it.
+pub const Result = struct {
+    valid: bool,
+    errors: []const Record = &.{},
+    annotations: []const Annotation = &.{},
+};
+
+pub const WriteError = std.Io.Writer.Error || Decimal.ParseError || error{OutOfMemory};
+
+/// `result` as JSON in `format`: its errors where it is invalid, its
+/// annotations where not. What it needs to do so is on `gpa` and given back. An
+/// annotation's number in a spelling that JSON has not (`0x10`, from a schema
+/// in another format) is written by its value, within `Limits`' default
+/// `exponent`.
+pub fn write(w: *std.Io.Writer, gpa: std.mem.Allocator, format: Format, result: Result) WriteError!void {
+    if (format == .flag) return w.print("{{\"valid\":{}}}", .{result.valid});
+    var units: std.ArrayList(Unit) = .empty;
+    defer units.deinit(gpa);
+    if (result.valid) {
+        for (result.annotations) |*a| try units.append(gpa, .{ .keyword = a.keyword_location, .instance = a.instance_location, .absolute = a.absolute_keyword_location, .entered = a.entered, .says = .{ .annotation = &a.value } });
+    } else {
+        for (result.errors) |*r| try units.append(gpa, .{ .keyword = r.keyword_location, .instance = r.instance_location, .absolute = r.absolute_keyword_location, .entered = r.entered, .says = .{ .@"error" = r.message } });
+    }
+    if (format == .detailed) return detailed(w, gpa, result.valid, units.items);
+    try w.print("{{\"valid\":{}", .{result.valid});
+    if (!result.valid or units.items.len > 0) {
+        try w.writeAll(below(result.valid));
+        for (units.items, 0..) |unit, i| {
+            if (i > 0) try w.writeByte(',');
+            try head(w, gpa, result.valid, .{ .keyword = unit.keyword, .instance = unit.instance, .of = unit }, unit.says);
+            try w.writeByte('}');
+        }
+        try w.writeByte(']');
+    }
+    try w.writeByte('}');
+}
+
+/// An error or an annotation to write.
+const Unit = struct {
+    keyword: []const u8,
+    instance: []const u8,
+    absolute: []const u8,
+    entered: []const Entered,
+    says: union(enum) { @"error": []const u8, annotation: *const Value },
+};
+
+/// Where in both documents, the keyword location a part of `of`'s.
+const Spot = struct { keyword: []const u8, instance: []const u8, of: ?Unit };
+
+/// What begins the list of a unit's own.
+fn below(valid: bool) []const u8 {
+    return if (valid) ",\"annotations\":[" else ",\"errors\":[";
+}
+
+/// A unit's object up to the units it holds, not closed.
+fn head(w: *std.Io.Writer, gpa: std.mem.Allocator, valid: bool, spot: Spot, says: ?@FieldType(Unit, "says")) WriteError!void {
+    try w.print("{{\"valid\":{},\"keywordLocation\":", .{valid});
+    try std.json.Stringify.encodeJsonString(spot.keyword, .{}, w);
+    if (spot.of) |unit| if (try absoluteOf(gpa, unit, spot.keyword.len)) |absolute| {
+        defer gpa.free(absolute);
+        try w.writeAll(",\"absoluteKeywordLocation\":\"");
+        try writeUri(w, absolute);
+        try w.writeByte('"');
+    };
+    try w.writeAll(",\"instanceLocation\":");
+    try std.json.Stringify.encodeJsonString(spot.instance, .{}, w);
+    switch (says orelse return) {
+        .@"error" => |message| {
+            try w.writeAll(",\"error\":");
+            try std.json.Stringify.encodeJsonString(message, .{}, w);
+        },
+        .annotation => |v| {
+            try w.writeAll(",\"annotation\":");
+            try writeJson(w, gpa, v.*);
+        },
+    }
+}
+
+/// The absolute location of the first `length` bytes of `unit`'s keyword
+/// location, on `gpa`: from the last schema entered before there. Null where the
+/// unit does not say which were.
+fn absoluteOf(gpa: std.mem.Allocator, unit: Unit, length: usize) error{OutOfMemory}!?[]const u8 {
+    if (length == unit.keyword.len) return try gpa.dupe(u8, unit.absolute);
+    var last: ?Entered = null;
+    for (unit.entered) |entered| {
+        if (entered.at <= length) last = entered;
+    }
+    const from = last orelse return null;
+    const start = try from.place.absolute(gpa, from.base, null);
+    defer gpa.free(start);
+    return try std.mem.concat(gpa, u8, &.{ start, unit.keyword[from.at..length] });
+}
+
+/// `text`, a URI whose fragment is a JSON Pointer as it stands, with what a URI
+/// may not have in it percent-encoded (RFC 3986 §3.5; RFC 6901 §6).
+fn writeUri(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
+    const fragment = std.mem.findScalar(u8, text, '#') orelse text.len;
+    for (text, 0..) |c, i| {
+        const kept = std.ascii.isAlphanumeric(c) or std.mem.findScalar(u8, "-._~!$&'()*+,;=:@/?", c) != null;
+        // Before the fragment it is a URI already, or an IRI.
+        if (if (i <= fragment) c < 0x80 and c != '"' and c != '\\' else kept) try w.writeByte(c) else try w.print("%{X:0>2}", .{c});
+    }
+}
+
+/// `v` as JSON. A schema's own value: `Limits.depth` bounds how deep.
+fn writeJson(w: *std.Io.Writer, gpa: std.mem.Allocator, v: Value) WriteError!void {
+    switch (v) {
+        .null_value => try w.writeAll("null"),
+        .boolean => |b| try w.writeAll(if (b) "true" else "false"),
+        .number => |text| try writeNumber(w, gpa, text),
+        .string => |text| try std.json.Stringify.encodeJsonString(text, .{}, w),
+        .array => |items| {
+            try w.writeByte('[');
+            for (items, 0..) |item, i| {
+                if (i > 0) try w.writeByte(',');
+                try writeJson(w, gpa, item);
+            }
+            try w.writeByte(']');
+        },
+        .object => |members| {
+            try w.writeByte('{');
+            for (members, 0..) |m, i| {
+                if (i > 0) try w.writeByte(',');
+                try std.json.Stringify.encodeJsonString(m.key, .{}, w);
+                try w.writeByte(':');
+                try writeJson(w, gpa, m.value);
+            }
+            try w.writeByte('}');
+        },
+    }
+}
+
+fn writeNumber(w: *std.Io.Writer, gpa: std.mem.Allocator, text: []const u8) WriteError!void {
+    if (isJsonNumber(text)) return w.writeAll(text);
+    const most = (Limits{}).exponent;
+    const buffer = try gpa.alloc(u8, Decimal.room(text, most));
+    defer gpa.free(buffer);
+    const n = try Decimal.parse(text, buffer, most);
+    if (n.isZero()) return w.writeByte('0');
+    if (n.negative) try w.writeByte('-');
+    try w.writeAll(n.digits);
+    if (n.exponent != 0) try w.print("e{d}", .{n.exponent});
+}
+
+/// Whether `text` is a number as RFC 8259's §6 spells one.
+fn isJsonNumber(text: []const u8) bool {
+    var rest = if (std.mem.startsWith(u8, text, "-")) text[1..] else text;
+    const whole = digitsAt(rest);
+    if (whole == 0 or (whole > 1 and rest[0] == '0')) return false;
+    rest = rest[whole..];
+    if (std.mem.startsWith(u8, rest, ".")) {
+        const n = digitsAt(rest[1..]);
+        if (n == 0) return false;
+        rest = rest[1 + n ..];
+    }
+    if (rest.len > 0 and (rest[0] == 'e' or rest[0] == 'E')) {
+        rest = rest[1..];
+        if (rest.len > 0 and (rest[0] == '+' or rest[0] == '-')) rest = rest[1..];
+        const n = digitsAt(rest);
+        if (n == 0) return false;
+        rest = rest[n..];
+    }
+    return rest.len == 0;
+}
+
+/// How many digits `text` begins with.
+fn digitsAt(text: []const u8) usize {
+    for (text, 0..) |c, i| if (!std.ascii.isDigit(c)) return i;
+    return text.len;
+}
+
+/// What follows a keyword in a keyword location before the next one, and
+/// whether the schema there is applied to a member or an item; for any keyword
+/// not here nothing, and to the same value.
+const Way = struct { then: enum { nothing, name, position, maybe_position } = .nothing, descends: bool = false };
+const ways: std.StaticStringMap(Way) = .initComptime(.{
+    .{ "properties", Way{ .then = .name, .descends = true } },
+    .{ "patternProperties", Way{ .then = .name, .descends = true } },
+    .{ "additionalProperties", Way{ .descends = true } },
+    .{ "unevaluatedProperties", Way{ .descends = true } },
+    .{ "prefixItems", Way{ .then = .position, .descends = true } },
+    .{ "items", Way{ .then = .maybe_position, .descends = true } },
+    .{ "additionalItems", Way{ .descends = true } },
+    .{ "unevaluatedItems", Way{ .descends = true } },
+    .{ "contains", Way{ .descends = true } },
+    .{ "dependentSchemas", Way{ .then = .name } },
+    .{ "dependencies", Way{ .then = .name } },
+    .{ "allOf", Way{ .then = .position } },
+    .{ "anyOf", Way{ .then = .position } },
+    .{ "oneOf", Way{ .then = .position } },
+});
+
+/// The schemas units came through, each once at each value: a tree, its root
+/// first.
+const Tree = struct {
+    gpa: std.mem.Allocator,
+    branches: std.ArrayList(Branch) = .empty,
+    /// Each branch by the one it is under and the steps from there.
+    known: std.HashMapUnmanaged(Key, u32, Key.Context, std.hash_map.default_max_load_percentage) = .empty,
+
+    const Branch = struct {
+        spot: Spot,
+        says: ?@FieldType(Unit, "says") = null,
+        /// The first and the last under it, and the next beside it.
+        first: ?u32 = null,
+        last: ?u32 = null,
+        next: ?u32 = null,
+    };
+
+    const Key = struct {
+        under: u32,
+        keyword: []const u8,
+        instance: []const u8,
+
+        const Context = struct {
+            pub fn hash(_: Context, key: Key) u64 {
+                var h: std.hash.Wyhash = .init(key.under);
+                h.update(key.keyword);
+                h.update("#");
+                h.update(key.instance);
+                return h.final();
+            }
+
+            pub fn eql(_: Context, a: Key, b: Key) bool {
+                return a.under == b.under and std.mem.eql(u8, a.keyword, b.keyword) and std.mem.eql(u8, a.instance, b.instance);
+            }
+        };
+    };
+
+    fn deinit(t: *Tree) void {
+        t.branches.deinit(t.gpa);
+        t.known.deinit(t.gpa);
+    }
+
+    /// Puts `unit` under the schemas it came through.
+    fn add(t: *Tree, unit: Unit) error{OutOfMemory}!void {
+        if (t.branches.items.len == 0) try t.branches.append(t.gpa, .{ .spot = .{ .keyword = "", .instance = "", .of = unit } });
+        var at: u32 = 0;
+        var under: u32 = 0;
+        var k: usize = 0;
+        var i: usize = 0;
+        while (k < unit.keyword.len) {
+            const way = ways.get(unit.keyword[k + 1 .. stepEnd(unit.keyword, k)]) orelse Way{};
+            const after = stepEnd(unit.keyword, k);
+            const more = switch (way.then) {
+                .nothing => false,
+                .name, .position => after < unit.keyword.len,
+                .maybe_position => after + 1 < unit.keyword.len and std.ascii.isDigit(unit.keyword[after + 1]),
+            };
+            under = at;
+            at = try t.step(at, unit, &k, &i, way.descends and !more);
+            if (!more) continue;
+            under = at;
+            at = try t.step(at, unit, &k, &i, way.descends);
+        }
+        const branch = &t.branches.items[at];
+        if (branch.says == null) {
+            branch.says = unit.says;
+            return;
+        }
+        // A second of one keyword over one value.
+        const beside = try t.append(under, branch.spot);
+        t.branches.items[beside].says = unit.says;
+    }
+
+    /// The branch one step of the keyword location past `k` from `under`, and
+    /// with `descends` one of the instance's past `i`.
+    fn step(t: *Tree, under: u32, unit: Unit, k: *usize, i: *usize, descends: bool) error{OutOfMemory}!u32 {
+        const from = k.*;
+        const at = i.*;
+        k.* = stepEnd(unit.keyword, from);
+        if (descends and at < unit.instance.len) i.* = stepEnd(unit.instance, at);
+        const entry = try t.known.getOrPut(t.gpa, .{ .under = under, .keyword = unit.keyword[from..k.*], .instance = unit.instance[at..i.*] });
+        if (entry.found_existing) return entry.value_ptr.*;
+        entry.value_ptr.* = try t.append(under, .{ .keyword = unit.keyword[0..k.*], .instance = unit.instance[0..i.*], .of = unit });
+        return entry.value_ptr.*;
+    }
+
+    fn append(t: *Tree, under: u32, spot: Spot) error{OutOfMemory}!u32 {
+        const made: u32 = @intCast(t.branches.items.len);
+        try t.branches.append(t.gpa, .{ .spot = spot });
+        const parent = &t.branches.items[under];
+        if (parent.last) |last| t.branches.items[last].next = made else parent.first = made;
+        parent.last = made;
+        return made;
+    }
+};
+
+/// Where the step of the pointer `text` that begins at `from` ends.
+fn stepEnd(text: []const u8, from: usize) usize {
+    return std.mem.findScalarPos(u8, text, from + 1, '/') orelse text.len;
+}
+
+/// `units` under the schemas they came through, with no recursion: a location
+/// may be as long as the references it went through.
+fn detailed(w: *std.Io.Writer, gpa: std.mem.Allocator, valid: bool, units: []const Unit) WriteError!void {
+    var tree: Tree = .{ .gpa = gpa };
+    defer tree.deinit();
+    for (units) |unit| try tree.add(unit);
+    if (tree.branches.items.len == 0) try tree.branches.append(gpa, .{ .spot = .{ .keyword = "", .instance = "", .of = null } });
+    const branches = tree.branches.items;
+    // The next branch to write in each list open.
+    var open: std.ArrayList(?u32) = .empty;
+    defer open.deinit(gpa);
+    try head(w, gpa, valid, branches[0].spot, branches[0].says);
+    if (branches[0].first == null) {
+        if (!valid and branches[0].says == null) try w.writeAll(",\"errors\":[]");
+        return w.writeByte('}');
+    }
+    try w.writeAll(below(valid));
+    try open.append(gpa, branches[0].first);
+    while (open.items.len > 0) {
+        const top = &open.items[open.items.len - 1];
+        const at = top.* orelse {
+            _ = open.pop();
+            try w.writeAll("]}");
+            if (open.items.len > 0 and open.items[open.items.len - 1] != null) try w.writeByte(',');
+            continue;
+        };
+        top.* = branches[at].next;
+        // One that says nothing and has one below it is that one (§12.4.3).
+        var shown_as = at;
+        while (branches[shown_as].says == null and branches[shown_as].first != null and branches[shown_as].first == branches[shown_as].last) shown_as = branches[shown_as].first.?;
+        const branch = branches[shown_as];
+        try head(w, gpa, valid, branch.spot, branch.says);
+        if (branch.first) |first| {
+            try w.writeAll(below(valid));
+            try open.append(gpa, first);
+        } else {
+            try w.writeByte('}');
+            if (top.* != null) try w.writeByte(',');
+        }
+    }
+}
 
 /// How much of a text and of a list a sentence holds.
 const shown_bytes = 64;

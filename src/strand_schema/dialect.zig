@@ -390,6 +390,17 @@ fn vocabularyOf(d: Dialect, k: Keyword) Vocabulary {
     };
 }
 
+/// The instances `k`'s value annotates as it stands; null where it annotates
+/// none. What an applicator annotates is the evaluator's to find.
+pub fn annotates(k: Keyword) ?enum { any, strings } {
+    return switch (k) {
+        .title, .description, .default, .deprecated, .read_only, .write_only, .examples => .any,
+        .format, .xml, .external_docs, .example => .any,
+        .content_encoding, .content_media_type, .content_schema => .strings,
+        else => null,
+    };
+}
+
 /// How a keyword holds subschemas: the places a schema's identifiers may be.
 pub const Shape = enum { one, list, map, one_or_list };
 

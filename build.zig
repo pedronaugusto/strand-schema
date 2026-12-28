@@ -135,7 +135,7 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
     }) catch @panic("OOM");
 }
 
-/// The JSON-Schema-Test-Suite's validation tests, each file embedded from where
+/// The JSON-Schema-Test-Suite's validation and annotation tests, each file embedded from where
 /// the build fetched them (`null` when it runs without lazy dependencies).
 fn jsonSchemaSuite(b: *std.Build) *std.Build.Module {
     const files = b.addWriteFiles();
@@ -146,10 +146,18 @@ fn jsonSchemaSuite(b: *std.Build) *std.Build.Module {
             _ = files.addCopyFile(suite.path(b.fmt("validation/tests/{s}", .{name})), b.fmt("suite/{s}", .{name}));
             source.print(b.allocator, "    .{{ .name = \"{s}\", .text = @embedFile(\"suite/{s}\") }},\n", .{ name, name }) catch @panic("OOM");
         }
+        source.appendSlice(b.allocator, "};\npub const annotations: []const File = &.{\n") catch @panic("OOM");
+        for (json_schema_annotation_files) |name| {
+            _ = files.addCopyFile(suite.path(b.fmt("annotations/tests/{s}", .{name})), b.fmt("annotations/{s}", .{name}));
+            source.print(b.allocator, "    .{{ .name = \"{s}\", .text = @embedFile(\"annotations/{s}\") }},\n", .{ name, name }) catch @panic("OOM");
+        }
         source.appendSlice(b.allocator, "};\n") catch @panic("OOM");
-    } else |_| source.appendSlice(b.allocator, "pub const File = struct { name: []const u8, text: []const u8 };\npub const files: ?[]const File = null;\n") catch @panic("OOM");
+    } else |_| source.appendSlice(b.allocator, "pub const File = struct { name: []const u8, text: []const u8 };\npub const files: ?[]const File = null;\npub const annotations: []const File = &.{};\n") catch @panic("OOM");
     return b.createModule(.{ .root_source_file = files.add("suite.zig", source.items) });
 }
+
+/// The suite's annotation test files.
+const json_schema_annotation_files = [_][]const u8{ "applicators.json", "content.json", "core.json", "format.json", "meta-data.json", "unevaluated.json", "unknown.json" };
 
 /// The suite's validation test files, listed rather than globbed: the
 /// required ones and `optional/`, not `proposals/`.

@@ -4,20 +4,26 @@ How strand_schema validates, and what it holds itself to.
 
 ## Scope
 
-In: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by `$schema` (the
-dialects differ in how a schema is read and compiled; the evaluator is one); references by RFC
-3986 against `$id`, anchors and JSON Pointer fragments, the official meta-schemas
-built in, remote documents only through the caller's `Loader`; the verdict alone or
-with the failing keywords, the specification's `flag` and `basic` output; instances in
-JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack, and schemas in any
-of them.
+In: drafts 2020-12 with every vocabulary, 2019-09, 07, 06 and 04, by `$schema` or by the
+caller, and OpenAPI 3.0's schema object by the caller (they differ in how a schema is read and
+compiled; the evaluator is one); references by RFC 3986 against `$id`, anchors and JSON Pointer
+fragments, the official meta-schemas built in, other documents only through the caller's
+`Loader`, a table among them; one schema or several of one document; the caller's own formats and
+keywords; the verdict alone, or with the failing keywords and their values, the annotations, and
+the specification's `flag`, `basic` and `detailed` output; instances in JSON, JSONC, JSON5, ZON,
+YAML, TOML, XML, CBOR and MessagePack, or already parsed, and schemas in any of those formats; a
+schema bundled with the documents it refers to, or written with no reference.
 
 Out, by decision:
 
-- Drafts 4 and 6: rare in current schemas, and their differences would be more
-  compiler tables.
-- Custom vocabularies and keywords: a meta-schema requiring a vocabulary strand_schema
-  does not know is refused, as the specification asks.
+- Filling in defaults, coercing a value and dropping a member: a check does not change what it
+  checks. A program that wants a default reads it among the annotations.
+- The `verbose` output: a unit for every keyword that says nothing, sized by the schema times
+  the instance.
+- An own keyword that holds subschemas: applying a schema is the evaluator's, and what a keyword
+  could do with one `$ref`, `allOf` and their kin do.
+- OpenAPI 3.0's references to a path item, a response or a parameter: they are no schemas.
+  OpenAPI 3.1's schemas are 2020-12's.
 - Instances in CSV, INI, `.env` and URL-encoded forms: `const`, `enum` and `uniqueItems`
   read a value a second time, which strand's readers of those cannot do.
 - A NaN or an infinity, which JSON has no number for: `UnsupportedValue`, in a schema, and in
@@ -112,6 +118,8 @@ unchecked keywords would have said:
 | `anyOf` | every branch is invalid | none is valid, one is undecided |
 | `oneOf` | two are valid, or every one is invalid | at most one is valid, one is undecided |
 | `not` | its schema is valid | its schema is undecided |
+| `oneOf`, `anyOf` beside a `discriminator`, of an object | the branch named is invalid, or none is named | the branch named is undecided |
+| `contentSchema` | the content is invalid against its schema | the content is undecided |
 | `if` valid, or invalid | the branch it chooses is invalid | that branch is undecided |
 | `if` undecided | `then` and `else` are both invalid | one of the two is not valid; a missing one is valid |
 | `contains` | the valid and undecided items together are fewer than `minContains`, or the valid ones alone more than `maxContains` | neither, and the valid items alone are fewer than `minContains`, or with the undecided more than `maxContains` |
@@ -129,3 +137,117 @@ say; beside `false` it names those whose failures the errors cannot tell. Two ke
 with one pattern are undecided each on its own, so an instance may be undecided where
 reading them together would decide it.
 
+## What differs between drafts
+
+A draft is a value of `Dialect`, and everything that differs between two is in `dialect.zig`:
+which keywords there are and the vocabulary of each, where a subschema may stand, and one
+`Rules` for the rest: the member that identifies a schema (`$id`, draft 04's `id`, none in
+OpenAPI), whether `$ref` hides its siblings, whether an identifier may be a fragment, whether a
+boolean is a schema everywhere, whether `items` may be a list, whether `exclusiveMinimum` is a
+boolean beside `minimum`, whether `1.0` is an integer, whether `contains` evaluates. The
+registry and the compiler ask the rules and never the draft, and what they make is one set of
+instructions: draft 04's `minimum: 5, exclusiveMinimum: true` is the instruction 2020-12's
+`exclusiveMinimum: 5` is. So the evaluator does not know which draft a schema was written in,
+and a document may refer to one of another.
+
+OpenAPI 3.0 has no `$schema` to be named by, so only `Options.dialect` chooses it. `nullable:
+true` adds `null` to the `type` beside it, and does nothing where there is none, as OpenAPI
+3.0.3 says. `discriminator` beside `oneOf` or `anyOf` chooses the branch: the member it names
+holds a schema's name, or a key of `mapping`, and the object is what that branch alone makes of
+it. A member that is missing, is no string or names no branch is invalid, and the failure says
+which it was. The other branches are read with the rest, since the member may come last, and are
+not asked. A value that is no object is read by the plain `oneOf` or `anyOf`. A `discriminator`
+with neither beside it is an annotation: which schemas extend this one is not said in it.
+
+## What a failure says
+
+A failing keyword gives a `Cause` beside its three locations: a union with a field for each kind
+of failure and in it the values it turned on, the name that is missing, the limit and what was
+found, the member no schema allows. `message` is that cause written out, long values cut. The
+limit is the schema's own text and the number found the instance's, so neither is rounded by
+being reported. The limit costs an instruction one pointer to the keyword's value; what was
+found is made only where errors are asked for, and what a failure keeps is charged to
+`Limits.state`.
+
+A `false` schema fails where it stands, not at the object that holds the member: `Cause` names
+the member where a keyword over members led to it, which is what an `additionalProperties:
+false` means.
+
+## Own formats and keywords
+
+`Options.own_formats` and `Options.own_keywords` list what the caller adds, each a struct with a
+table of functions that the caller embeds in a type of its own, as a `Loader` is. A format has a
+name and a check of a string's or a number's text. It is asserted wherever a schema names it,
+whatever `Options.formats` says, since giving it asks for it, and one with the name of a
+built-in format stands in its place. A keyword has a name, a function that reads its value once
+as the schema is compiled and may refuse it, and a check of an instance's value against it,
+which gives null or the reason it fails. It gets the value read whole, so that value is held as
+one of `const` is, within `Limits.allocation`; a schema with none holds nothing. A keyword may
+name a vocabulary: a meta-schema may then require it, and turns the keyword on or leaves it out,
+as `$vocabulary` does for the others. An own keyword cannot take the name of one the draft has.
+
+Neither is a second path. A format is an instruction beside the built-in one; the keywords are
+instructions that run at the value's end with the rest, and fail as the rest do.
+
+## Entries
+
+A program starts at a schema, and may have more than one start. `Options.entries` lists
+references (`#/components/schemas/Pet`, an anchor, a document's URI), each compiled with all it
+reaches, into one program: what two share is there once. `Schema.entry` gives the start a
+reference was compiled to, and `ValidateOptions.entry` takes it. With entries given the document
+itself is no schema unless `#` is among them, so one that only holds schemas is read as that.
+`Schema.load` compiles entries with no document of its own, from the loader alone, and
+`Loader.Table` is a loader over documents by URI: a registry that fetches nothing.
+
+## Content
+
+`contentEncoding`, `contentMediaType` and `contentSchema` are annotations unless
+`Options.content` is `.assert`. Then a string is decoded, read as JSON where the media type is
+`application/json` or ends in `+json`, and the document read is held to `contentSchema` by the
+evaluator that read the string, as an instance of its own. RFC 4648's encodings are read
+strictly: the alphabet, the padding, and no bits left over. An encoding or a media type not
+known here is an annotation still. The decoded bytes count as read, and what a document nests
+counts towards `Limits.depth` with what it is in, so content in content ends.
+
+## Unknown keywords
+
+The specification has an unknown keyword be an annotation, and most are a misspelling.
+`Options.unknown_keywords = .report` lists them: `Schema.unknown` gives each member of a schema
+compiled that its draft, its vocabularies and the caller's own keywords have no meaning for, and
+each `format` no recognizer has. A schema nothing reaches is not compiled and not listed.
+
+## A value already parsed
+
+The evaluator reads through an access: a peek, a read, a container begun and its members in
+turn. `Schema.validateValue` gives it one over a `strand.json.Value` or a `std.json.Value`, and
+nothing else changes, so text and tree cannot come to different verdicts. The tree is not
+trusted to be what a reader makes: a string that is not UTF-8 is refused, and so is one nested
+past `Limits.depth`. A value of `std.json.Value` compared whole is copied, within
+`Limits.allocation`.
+
+## Annotations and output
+
+A schema that is not invalid annotates its value, and one that is invalid annotates nothing, nor
+does anything below it; below `not` nothing annotates. Asked for them, a validation gathers each
+slot's annotations as it gathers failures: kept on the slot, handed to the one that applied it,
+dropped where that one fails. They are the values of the keywords that assert nothing, unknown
+and own ones too, and what the applicators evaluated, as 2020-12's §10 and §11 state it for
+each. All are charged to `Limits.state`. A schema undecided (below) gives its own; an `if`
+undecided gives none of its branches'.
+
+`output.write` writes failures or annotations in 2020-12's §12: `flag`, `basic`, a list, and
+`detailed`, a hierarchy built from the paths the units came by, in which a node with one child
+is that child, as §12.4.3 says. It is built after the validation, from what it gave, so one that
+asks for no output pays nothing.
+
+## Bundling
+
+`bundle.bundle` gives a schema with each document it refers to embedded under `$defs`
+(`definitions` before 2019-09) by its absolute URI, as 2020-12's §9.3.1 has it, its references
+as they were: a reference is to a URI, and the document at it is now inside.
+`bundle.dereference` gives one with each `$ref` replaced by its schema, beside its siblings in
+an `allOf` where it has any. That is a tree, so a schema that refers to itself has none and is
+`ReferenceCycle`; a tree doubles at every shared schema, so its size is counted against
+`Limits.subschemas`. It refuses `$dynamicRef` and `$recursiveRef`, which mean what the
+instance's path makes them. Both read documents through the registry the compiler reads through,
+and give a `strand.json.Value`.

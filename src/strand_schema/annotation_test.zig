@@ -172,14 +172,16 @@ test "the specification's example in each form: its locations and its hierarchy"
 test "one schema at two values is two units, a keyword with an error of its own keeps those below it, and a pointer is a URI's fragment" {
     try expectWritten(
         \\{"valid": false, "keywordLocation": "", "absoluteKeywordLocation": "urn:strand:schema#", "instanceLocation": "", "errors": [
-        \\ {"valid": false, "keywordLocation": "/patternProperties/^a", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties/%5Ea",
-        \\  "instanceLocation": "/a1", "errors": [
+        \\ {"valid": false, "keywordLocation": "/patternProperties", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties",
+        \\  "instanceLocation": "", "errors": [
+        \\  {"valid": false, "keywordLocation": "/patternProperties/^a", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties/%5Ea",
+        \\   "instanceLocation": "/a1", "errors": [
+        \\   {"valid": false, "keywordLocation": "/patternProperties/^a/type", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties/%5Ea/type",
+        \\    "instanceLocation": "/a1", "error": "the value is of type string, not null"},
+        \\   {"valid": false, "keywordLocation": "/patternProperties/^a/maxLength", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties/%5Ea/maxLength",
+        \\    "instanceLocation": "/a1", "error": "the string is 1 characters long, longer than 0"}]},
         \\  {"valid": false, "keywordLocation": "/patternProperties/^a/type", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties/%5Ea/type",
-        \\   "instanceLocation": "/a1", "error": "the value is of type string, not null"},
-        \\  {"valid": false, "keywordLocation": "/patternProperties/^a/maxLength", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties/%5Ea/maxLength",
-        \\   "instanceLocation": "/a1", "error": "the string is 1 characters long, longer than 0"}]},
-        \\ {"valid": false, "keywordLocation": "/patternProperties/^a/type", "absoluteKeywordLocation": "urn:strand:schema#/patternProperties/%5Ea/type",
-        \\  "instanceLocation": "/a2", "error": "the value is of type integer, not null"}]}
+        \\   "instanceLocation": "/a2", "error": "the value is of type integer, not null"}]}]}
     , .detailed, "{\"patternProperties\": {\"^a\": {\"type\": \"null\", \"maxLength\": 0}}}", "{\"a1\": \"x\", \"a2\": 1}");
     try expectWritten(
         \\{"valid": false, "keywordLocation": "", "absoluteKeywordLocation": "urn:strand:schema#", "instanceLocation": "", "errors": [

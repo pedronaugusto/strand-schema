@@ -115,7 +115,8 @@ pub const Diagnostics = struct {
         return d.buffer[0..d.len];
     }
 
-    fn set(d: *Diagnostics, what: []const u8, parts: []const []const u8) void {
+    /// Says that `what` is wrong at the location `parts` make, cut to fit.
+    pub fn set(d: *Diagnostics, what: []const u8, parts: []const []const u8) void {
         d.what = what;
         d.len = 0;
         for (parts) |part| {
@@ -147,7 +148,7 @@ pub fn refuse(options: Options, err: Error) Error {
 }
 
 /// What `err` says is wrong, in a few words.
-fn reason(err: Error) []const u8 {
+pub fn reason(err: Error) []const u8 {
     return switch (err) {
         error.Invalid => "not a schema its draft allows",
         error.UnsupportedValue => "a NaN or an infinity, which JSON has no number for, or a YAML node under a tag its core schema lacks",

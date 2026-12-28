@@ -24,6 +24,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `error.UnknownDialect`, and is read in that draft.
 - `dialect.Keyword` has OpenAPI 3.0's own: `dialect.Keyword.nullable`, `dialect.Keyword.discriminator`,
   `dialect.Keyword.xml`, `dialect.Keyword.external_docs` and `dialect.Keyword.example`.
+- `registry.Scope` has a new field with no default, `registry.Scope.document`: the root of the document a
+  schema is in.
 - The enum of `Program.Op.format` has a new member, `hostname_ascii`: `hostname` before draft-07.
 
 ### Added
@@ -56,6 +58,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Schema.ValidateOptions.annotations`: what the schemas a valid instance is valid against say of each value,
   with the three locations of each keyword. The keywords that assert nothing give their values, those no
   draft has among them, and those that apply schemas say to which members or items, as 2020-12 has each.
+- `bundle.bundle`: a schema in one document with each other it refers to, embedded under its URI as
+  2020-12's section 9.3 has it. `bundle.dereference`: a schema, or one definition of it, with each `$ref`
+  replaced by the schema it is to; one that refers to itself has no such form and is
+  `error.ReferenceCycle`.
 - `output.write`: a validation's errors or annotations as JSON in 2020-12's `flag`, `basic` or `detailed`
   output. `Schema.Record.entered` and `Schema.Annotation.entered` name the schemas passed through.
 - `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.

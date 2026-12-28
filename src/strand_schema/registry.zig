@@ -67,10 +67,13 @@ pub const Scope = struct {
     /// Its place in its resource, which begins at a document's root or an
     /// `$id`.
     place: *const Location.Place,
+    /// The root of the document it is in.
+    document: *const Value,
 };
 
 /// Where a subschema is being read from: the scope around it.
 const Around = struct {
+    document: *const Value,
     base: []const u8,
     dialect: Dialect,
     vocabularies: Vocabularies,
@@ -127,6 +130,8 @@ pub const Registry = struct {
     own_keywords: []const *const custom.Keyword = &.{},
     /// Each resource's root, by its absolute URI with no fragment.
     resources: std.StringHashMapUnmanaged(*const Value) = .empty,
+    /// The URI each document was read from, by its root.
+    documents: std.AutoHashMapUnmanaged(*const Value, []const u8) = .empty,
     /// Each `$anchor`, `$dynamicAnchor` and identifier that is a fragment, by its
     /// resource and name.
     anchors: std.HashMapUnmanaged(AnchorName, Anchor, AnchorName.Context, std.hash_map.default_max_load_percentage) = .empty,
@@ -153,7 +158,9 @@ pub const Registry = struct {
         r.failed = base;
         const parsed = uri.parse(.init(base), .absolute, .iri, null) catch return error.Invalid;
         _ = parsed;
-        try r.index(root, .{ .base = try r.arena.dupe(u8, base), .dialect = d, .vocabularies = dialect.defaults(d) }, true);
+        const address = try r.arena.dupe(u8, base);
+        try r.documents.put(r.arena, root, address);
+        try r.index(root, .{ .document = root, .base = address, .dialect = d, .vocabularies = dialect.defaults(d) }, true);
         return r.targetOf(root);
     }
 
@@ -180,6 +187,17 @@ pub const Registry = struct {
         // from the URI it was found by.
         const anchor = r.anchors.get(.{ .base = scope.base, .name = decoded }) orelse return error.UnresolvedReference;
         return r.targetOf(anchor.value);
+    }
+
+    /// What `reference` is resolved to against `base`: a resource's URI, the
+    /// fragment after it as written, and the root of that resource, which was
+    /// read already.
+    pub fn resource(r: *Registry, base: []const u8, reference: []const u8) Error!struct { uri: []const u8, fragment: []const u8, root: *const Value } {
+        r.failed = reference;
+        const target = try resolve(base, reference, try r.arena.alloc(u8, base.len + reference.len + 1)); // as `takeSpare` has it
+        const parts = splitFragment(target);
+        const root = r.resources.get(parts.uri) orelse return error.UnresolvedReference;
+        return .{ .uri = parts.uri, .fragment = parts.fragment orelse "", .root = root };
     }
 
     /// The name of the anchor `reference` names, resolved against `base`,
@@ -262,6 +280,7 @@ pub const Registry = struct {
             else => return .{ .value = at, .scope = scope },
         }
         try r.index(at, .{
+            .document = scope.document,
             .base = scope.base,
             .dialect = scope.dialect,
             .vocabularies = scope.vocabularies,
@@ -282,7 +301,9 @@ pub const Registry = struct {
         if (aegis.units.Bytes(usize).fromRaw(bytes.len).compare(r.limits.schema_bytes) == .gt) return error.TooLarge;
         const value = try r.arena.create(Value);
         value.* = strand.json.parseLeaky(Value, r.arena, bytes, .{ .limits = r.limits.document(bytes.len) }) catch |err| return unparsed(err);
-        try r.index(value, .{ .base = try r.arena.dupe(u8, address), .dialect = d, .vocabularies = dialect.defaults(d) }, true);
+        const from = try r.arena.dupe(u8, address);
+        try r.documents.put(r.arena, value, from);
+        try r.index(value, .{ .document = value, .base = from, .dialect = d, .vocabularies = dialect.defaults(d) }, true);
         return value;
     }
 
@@ -296,7 +317,7 @@ pub const Registry = struct {
         if (r.subschemas > r.limits.subschemas) return error.TooLarge;
         const place = try r.arena.create(Location.Place);
         place.* = .{ .outer = around.outer, .path = around.path };
-        var scope: Scope = .{ .base = around.base, .dialect = around.dialect, .vocabularies = around.vocabularies, .own_vocabularies = around.own_vocabularies, .place = place };
+        var scope: Scope = .{ .base = around.base, .dialect = around.dialect, .vocabularies = around.vocabularies, .own_vocabularies = around.own_vocabularies, .place = place, .document = around.document };
         const members = switch (value.*) {
             .object => |m| m,
             else => {
@@ -347,7 +368,7 @@ pub const Registry = struct {
         try r.scopes.put(r.arena, value, scope);
         for (members) |*m| {
             const s = dialect.shape(scope.dialect, m.key) orelse continue;
-            const inner: Around = .{ .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .own_vocabularies = scope.own_vocabularies, .outer = place, .pointed = around.pointed };
+            const inner: Around = .{ .document = scope.document, .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .own_vocabularies = scope.own_vocabularies, .outer = place, .pointed = around.pointed };
             switch (s) {
                 .one => try r.indexOne(&m.value, inner, &.{.{ .name = m.key }}),
                 .list => try r.indexList(&m.value, inner, m.key),

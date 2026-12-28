@@ -217,6 +217,23 @@ try strand_schema.output.write(&written.writer, gpa, .basic, .{ .valid = true, .
 ```
 <!-- END GENERATED -->
 
+`bundle.bundle` puts a schema and the documents it refers to in one document, and
+`bundle.dereference` writes each schema where a reference to it was, for a reader that follows none.
+
+<!-- BEGIN GENERATED zig build docs -- bundle -->
+```zig
+var table: strand_schema.Loader.Table = .{ .documents = &.{
+    .{ .uri = "https://example.com/city", .bytes = "{\"type\": \"string\"}" },
+} };
+const root = try strand.json.parseLeaky(strand.json.Value, arena, "{\"items\": {\"$ref\": \"https://example.com/city\"}}", .{});
+const one = try strand_schema.bundle.bundle(arena, io, &root, .{ .loader = &table.loader });
+std.debug.assert(std.mem.eql(u8, one.object[1].key, "$defs"));
+const flat = try strand_schema.bundle.dereference(arena, io, &root, "#", .{ .loader = &table.loader });
+std.debug.assert(flat.object[0].value.object.len == 1);
+std.debug.assert(std.mem.eql(u8, flat.object[0].value.object[0].value.string, "string"));
+```
+<!-- END GENERATED -->
+
 An unknown keyword is an annotation too, and most are a misspelling. `.unknown_keywords = .report` lists
 them.
 

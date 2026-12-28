@@ -244,10 +244,15 @@ asks for no output pays nothing.
 
 `bundle.bundle` gives a schema with each document it refers to embedded under `$defs`
 (`definitions` before 2019-09) by its absolute URI, as 2020-12's §9.3.1 has it, its references
-as they were: a reference is to a URI, and the document at it is now inside.
+as they were: a reference is to a URI, and the document at it is now inside. One is rewritten
+only where it would lead elsewhere: by the URI a document was read from where its `$id` is
+another, from a root with no URI, and, before 2019-09, to a document whose root is a `$ref`,
+which would hide the identifier beside it and so goes one step in, in an `allOf`. The official
+meta-schemas stay references, and OpenAPI 3.0, which gives a schema no identifier, embeds none.
 `bundle.dereference` gives one with each `$ref` replaced by its schema, beside its siblings in
 an `allOf` where it has any. That is a tree, so a schema that refers to itself has none and is
 `ReferenceCycle`; a tree doubles at every shared schema, so its size is counted against
 `Limits.subschemas`. It refuses `$dynamicRef` and `$recursiveRef`, which mean what the
-instance's path makes them. Both read documents through the registry the compiler reads through,
+instance's path makes them; a schema another draft or other vocabularies read; and a branch a
+`discriminator` tells by its reference. Both read documents through the registry the compiler reads through,
 and give a `strand.json.Value`.

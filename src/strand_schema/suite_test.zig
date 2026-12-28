@@ -11,13 +11,15 @@
 //! `true` names what it left unchecked. `optional/` runs too; the optional cases strand does
 //! not pass are named in `skipped` with their reasons. The suite is fetched by
 //! the build, for the tests alone. Its annotation tests run too, each assertion
-//! against what a validation gives.
+//! against what a validation gives; and each case's schema bundled and
+//! dereferenced gives the verdicts it gives itself.
 const std = @import("std");
 const expect = @import("shakedown").expect;
 const strand = @import("strand");
 const suite = @import("json_schema_suite");
 const Schema = @import("Schema.zig");
 const Loader = @import("Loader.zig");
+const bundle = @import("bundle.zig");
 const Dialect = @import("dialect.zig").Dialect;
 
 const Value = strand.json.Value;
@@ -376,6 +378,60 @@ test "the JSON-Schema-Test-Suite, draft-04, 06, 07, 2019-09 and 2020-12" {
         failed += tally.failed;
     };
     try expect.equal(0, failed);
+}
+
+/// The verdicts of `case` in draft `d`, its schema made another by `make` and
+/// compiled again from its text: whether it could be.
+fn runMade(d: Dialect, case: []const Member, make: enum { bundled, dereferenced }) !bool {
+    const gpa = std.testing.allocator;
+    var state: std.heap.ArenaAllocator = .init(gpa);
+    defer state.deinit();
+    const a = state.allocator();
+    errdefer std.debug.print("{s} {s} \"{s}\"\n", .{ @tagName(d), @tagName(make), member(case, "description").?.string });
+    var loader: CaseLoader = .{ .arena = a };
+    if (member(case, "externalSchemas")) |external| loader.schemas = external.object;
+    const root = member(case, "schema").?;
+    const options: bundle.Options = .{ .dialect = d, .loader = &loader.loader };
+    const made = switch (make) {
+        .bundled => try bundle.bundle(a, std.testing.io, &root, options),
+        .dereferenced => bundle.dereference(a, std.testing.io, &root, "#", options) catch |err| switch (err) {
+            // What has no such form.
+            error.ReferenceCycle, error.Irreplaceable, error.DialectMismatch => return false,
+            else => return err,
+        },
+    };
+    // A meta-schema stays where it was: it says how the schema is read.
+    var metas: std.ArrayList(Member) = .empty;
+    for (loader.schemas) |m| if (m.value == .object and member(m.value.object, "$vocabulary") != null) try metas.append(a, m);
+    loader.schemas = metas.items;
+    const written = try text(a, made);
+    errdefer std.debug.print("{s}\n", .{written});
+    var schema = try Schema.compile(gpa, std.testing.io, strand.json, written, .{ .dialect = d, .loader = &loader.loader });
+    defer schema.deinit();
+    for (member(case, "tests").?.array) |t| {
+        const instance = try text(a, member(t.object, "data").?);
+        try expect.equal(member(t.object, "valid").?.boolean, try schema.validate(std.testing.io, a, strand.json, instance, .{}));
+    }
+    return true;
+}
+
+test "each required case's schema, bundled with nothing to load or written with no reference, gives the suite's verdicts" {
+    const files = suite.files orelse return error.SkipZigTest;
+    var dereferenced: usize = 0;
+    for ([_]Dialect{ .draft4, .draft6, .draft7, .draft2019_09, .draft2020_12 }) |d| for (files) |file| {
+        // The optional files' cases are not all passed, nor formats asserted.
+        if (std.mem.startsWith(u8, file.name, "optional/")) continue;
+        var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer state.deinit();
+        const document = try strand.json.parseLeaky(Value, state.allocator(), file.text, .{ .limits = .sized(file.text.len) });
+        for (member(document.object, "tests").?.array) |case| {
+            if (member(case.object, "compatibility")) |c| if (!compatible(c.string, release(d))) continue;
+            if (member(case.object, "tags") != null) continue;
+            try std.testing.expect(try runMade(d, case.object, .bundled));
+            if (try runMade(d, case.object, .dereferenced)) dereferenced += 1;
+        }
+    };
+    try std.testing.expect(dereferenced > 1000);
 }
 
 /// What the suite's location `written`, a fragment of the document, is as an

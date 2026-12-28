@@ -19,6 +19,7 @@ pub const custom = @import("strand_schema/custom.zig");
 pub const content = @import("strand_schema/content.zig");
 pub const output = @import("strand_schema/output.zig");
 pub const registry = @import("strand_schema/registry.zig");
+pub const bundle = @import("strand_schema/bundle.zig");
 
 test {
     _ = Limits;
@@ -32,6 +33,7 @@ test {
     _ = custom;
     _ = content;
     _ = output;
+    _ = bundle;
     _ = @import("strand_schema/parsed.zig");
     _ = Program;
     _ = Schema;
@@ -51,4 +53,5 @@ test {
     _ = @import("strand_schema/unknown_test.zig");
     _ = @import("strand_schema/parsed_test.zig");
     _ = @import("strand_schema/annotation_test.zig");
+    _ = @import("strand_schema/bundle_test.zig");
 }

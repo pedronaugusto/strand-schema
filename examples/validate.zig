@@ -50,6 +50,7 @@ pub fn main(init: std.process.Init) !void {
     try entries(gpa, io, scratch.allocator());
     try content(gpa, io, scratch.allocator());
     try annotations(gpa, io, scratch.allocator());
+    try bundled(io, scratch.allocator());
     try unknown(gpa, io);
     try keyword(gpa, io, scratch.allocator());
     try parsed(gpa, io, scratch.allocator());
@@ -220,4 +221,21 @@ fn annotations(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !
     try strand_schema.output.write(&written.writer, gpa, .basic, .{ .valid = true, .annotations = said });
 
     // --- README:annotations ---
+}
+
+/// A schema with the document it refers to inside it, and with no reference.
+fn bundled(io: std.Io, arena: std.mem.Allocator) !void {
+    // --- README:bundle ---
+
+    var table: strand_schema.Loader.Table = .{ .documents = &.{
+        .{ .uri = "https://example.com/city", .bytes = "{\"type\": \"string\"}" },
+    } };
+    const root = try strand.json.parseLeaky(strand.json.Value, arena, "{\"items\": {\"$ref\": \"https://example.com/city\"}}", .{});
+    const one = try strand_schema.bundle.bundle(arena, io, &root, .{ .loader = &table.loader });
+    std.debug.assert(std.mem.eql(u8, one.object[1].key, "$defs"));
+    const flat = try strand_schema.bundle.dereference(arena, io, &root, "#", .{ .loader = &table.loader });
+    std.debug.assert(flat.object[0].value.object.len == 1);
+    std.debug.assert(std.mem.eql(u8, flat.object[0].value.object[0].value.string, "string"));
+
+    // --- README:bundle ---
 }

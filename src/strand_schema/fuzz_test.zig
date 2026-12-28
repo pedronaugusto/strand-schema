@@ -9,6 +9,7 @@ const shakedown = @import("shakedown");
 const Schema = @import("Schema.zig");
 const Dialect = @import("dialect.zig").Dialect;
 const output = @import("output.zig");
+const bundle = @import("bundle.zig");
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
@@ -113,4 +114,29 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
             try testing.expect(errors.len <= compiled.limits.errors);
         }
     }.one, .{ .cases = 5000, .seed = 0xf023 });
+}
+
+test "fuzz: any schema bundled or written with no reference is refused with a named error, or gives the verdicts it gives itself" {
+    try shakedown.check(testing.allocator, {}, struct {
+        fn one(_: void, case: *shakedown.Case) anyerror!void {
+            const s = case.source;
+            var state: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer state.deinit();
+            const a = state.allocator();
+            var schema_buffer: [512]u8 = undefined;
+            const schema_bytes = gen.mutated(s, &schema_buffer, &schemas);
+            var compiled = Schema.compile(testing.allocator, testing.io, strand.json, schema_bytes, .{ .unsupported_pattern = .downgrade }) catch return;
+            defer compiled.deinit();
+            const root = try strand.json.parseLeaky(strand.json.Value, a, schema_bytes, .{});
+            const made = (if (gen.boolean(s)) bundle.bundle(a, testing.io, &root, .{}) else bundle.dereference(a, testing.io, &root, "#", .{})) catch return;
+            var written: std.Io.Writer.Allocating = .init(a);
+            try strand.json.write(&written.writer, made, .{ .gpa = a });
+            var again = try Schema.compile(testing.allocator, testing.io, strand.json, written.written(), .{ .unsupported_pattern = .downgrade });
+            defer again.deinit();
+            var buffer: [512]u8 = undefined;
+            const instance = gen.mutated(s, &buffer, &instances);
+            const verdict = compiled.validate(testing.io, a, strand.json, instance, .{}) catch return;
+            try expect.equal(verdict, try again.validate(testing.io, a, strand.json, instance, .{}));
+        }
+    }.one, .{ .cases = 5000, .seed = 0xb0d1e });
 }

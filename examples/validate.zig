@@ -45,6 +45,7 @@ pub fn main(init: std.process.Init) !void {
     // --- README:validate ---
 
     try causes(io, scratch.allocator(), &schema);
+    try ownFormat(gpa, io, scratch.allocator());
 }
 
 /// What a program does with a failure's values: here, a line for each a
@@ -65,4 +66,24 @@ fn causes(io: std.Io, scratch: std.mem.Allocator, schema: *const strand_schema.S
     };
 
     // --- README:causes ---
+}
+
+/// A format the specification does not have.
+fn ownFormat(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void {
+    // --- README:format ---
+
+    const Callsign = struct {
+        fn check(_: *const strand_schema.custom.Format, _: std.mem.Allocator, text: []const u8) error{OutOfMemory}!bool {
+            if (text.len < 4 or text.len > 6) return false;
+            for (text) |c| if (!std.ascii.isUpper(c) and !std.ascii.isDigit(c)) return false;
+            return true;
+        }
+    };
+    const callsign: strand_schema.custom.Format = .{ .name = "callsign", .vtable = &.{ .check = Callsign.check } };
+    var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"format\": \"callsign\"}", .{ .own_formats = &.{&callsign} });
+    defer schema.deinit();
+    std.debug.assert(try schema.validate(io, scratch, strand.json, "\"CT1ABC\"", .{}));
+    std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"nobody\"", .{}));
+
+    // --- README:format ---
 }

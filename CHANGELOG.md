@@ -13,6 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it was one fixed text a keyword.
 - `Program.Instruction` has a new field with no default, `Program.Instruction.value`: the keyword's
   value in the schema.
+- `Program.Op` has a new tag, `own_format`: a format of the caller's. A switch over every tag names it
+  too.
 
 ### Added
 
@@ -20,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   names an object lacks, the limit and the number found as they were written, the member or item no
   schema allows, the values a `const` or an `enum` names, the two items that are equal, the branches
   of a `oneOf` that are valid. `output.Cause.write` writes the sentence.
+- `Schema.Options.own_formats`: formats of the caller's own (`custom.Format`), of strings or of numbers,
+  asserted wherever a schema names them. One with a built-in format's name stands in its place.
 
 ## [0.2.2] - 2026-12-28
 

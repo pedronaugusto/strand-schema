@@ -12,6 +12,7 @@ const Location = @import("Location.zig");
 const dialect = @import("dialect.zig");
 const spectra = @import("spectra");
 const formats = @import("formats.zig");
+const custom = @import("custom.zig");
 
 /// A node of one program: positions only, branded so they are no other
 /// integer.
@@ -112,6 +113,8 @@ pub const Op = union(enum) {
     /// A format asserted: by `Options.formats = .assert`, or a meta-schema
     /// turning on 2020-12's format-assertion vocabulary.
     format: formats.Kind,
+    /// A format of the caller's, always asserted.
+    own_format: *const custom.Format,
     min_items: u64,
     max_items: u64,
     unique_items,
@@ -170,7 +173,7 @@ pub const Op = union(enum) {
             .minimum, .exclusive_minimum, .maximum, .exclusive_maximum, .min_length, .max_length => 1,
             .min_items, .max_items, .min_properties, .max_properties, .required, .dependent_required => 1,
             .@"const", .@"enum", .multiple_of => 2,
-            .format, .pattern, .unchecked_pattern => 3,
+            .format, .own_format, .pattern, .unchecked_pattern => 3,
             .unique_items => 4,
             .prefix_items, .items, .contains, .properties, .pattern_properties, .unchecked_members, .additional_properties, .property_names => 5,
             .ref, .dynamic_ref, .recursive_ref => 6,

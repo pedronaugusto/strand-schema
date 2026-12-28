@@ -32,6 +32,7 @@ const Program = @import("Program.zig");
 const Pointer = @import("Location.zig");
 const dialect = @import("dialect.zig");
 const formats = @import("formats.zig");
+const custom = @import("custom.zig");
 const output = @import("output.zig");
 const spectra = @import("spectra");
 
@@ -555,7 +556,7 @@ fn scalarCause(ins: Program.Instruction, v: Value) Cause {
         .min_length => |m| .{ .min_length = .{ .limit = m, .found = codePoints(v.string) } },
         .max_length => |m| .{ .max_length = .{ .limit = m, .found = codePoints(v.string) } },
         .pattern => .{ .pattern = ins.value.string },
-        .format => .{ .format = ins.value.string },
+        .format, .own_format => .{ .format = ins.value.string },
         else => aegis.assert.never("no other instruction fails over a scalar alone"),
     };
 }
@@ -688,6 +689,7 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
                 .max_length => |m| if (value == .string) codePoints(value.string) <= m else true,
                 .pattern => |re| if (value == .string) try e.matches(re, value.string) else true,
                 .format => |format| if (value == .string) try formats.check(at.memory, format, value.string) else true,
+                .own_format => |own| if (formatted(own, value)) |text| try own.vtable.check(own, at.memory, text) else true,
                 else => true,
             };
             if (!pass) {
@@ -697,6 +699,15 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
             }
         }
     }
+}
+
+/// The text of `v` a format of the caller's checks, null where the format is
+/// not of such a value.
+fn formatted(own: *const custom.Format, v: Value) ?[]const u8 {
+    return switch (own.of) {
+        .string => if (v == .string) v.string else null,
+        .number => if (v == .number) v.number else null,
+    };
 }
 
 /// Every slot whose schema holds a keyword left unchecked that applies to a

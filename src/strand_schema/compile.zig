@@ -17,6 +17,7 @@ const dialect = @import("dialect.zig");
 const registry = @import("registry.zig");
 const Program = @import("Program.zig");
 const formats = @import("formats.zig");
+const custom = @import("custom.zig");
 const spectra = @import("spectra");
 
 const Value = strand.json.Value;
@@ -41,6 +42,10 @@ pub const Options = struct {
     /// `format` an annotation, as 2019-09 and 2020-12 have it by default, or
     /// asserted, each format by its strict recognizer.
     formats: enum { annotate, assert } = .annotate,
+    /// Formats of the caller's own, each asserted wherever it is named,
+    /// whatever `formats` says; the first of two with one name is the one.
+    /// The schema keeps the pointers.
+    own_formats: []const *const custom.Format = &.{},
     /// A `pattern` or `patternProperties` spectra cannot run in linear time
     /// (a backreference, a lookbehind, a nested lookaround): refused with
     /// `UnsupportedPattern`, or left unchecked and listed in
@@ -328,12 +333,7 @@ const Compiler = struct {
                     .run => |re| .{ .pattern = re },
                     .unchecked => |index| .{ .unchecked_pattern = index },
                 }),
-                .format => {
-                    const name = try string(v);
-                    const asserted = c.options.formats == .assert or scope.vocabularies.contains(.format_assertion);
-                    // An unknown format is an annotation.
-                    if (asserted) if (formats.Kind.fromName(name)) |kind| try c.emit(ops, k, v, .{ .format = kind });
-                },
+                .format => try c.formatKeyword(ops, v, scope),
                 .min_items => try c.emit(ops, k, v, .{ .min_items = try c.count(v) }),
                 .max_items => try c.emit(ops, k, v, .{ .max_items = try c.count(v) }),
                 .unique_items => if (try boolean(v)) try c.emit(ops, k, v, .unique_items),
@@ -394,6 +394,18 @@ const Compiler = struct {
             }
         }
         c.keyword = null;
+    }
+
+    /// `format`: the caller's own of that name, else the built-in one where
+    /// formats are asserted. An unknown format is an annotation.
+    fn formatKeyword(c: *Compiler, ops: *std.ArrayList(Program.Instruction), v: *const Value, scope: Scope) Error!void {
+        const name = try string(v);
+        for (c.options.own_formats) |own| {
+            if (std.mem.eql(u8, own.name, name)) return c.emit(ops, .format, v, .{ .own_format = own });
+        }
+        const asserted = c.options.formats == .assert or scope.vocabularies.contains(.format_assertion);
+        if (!asserted) return;
+        if (formats.Kind.fromName(name)) |kind| try c.emit(ops, .format, v, .{ .format = kind });
     }
 
     /// `additionalProperties`: its schema over the members neither

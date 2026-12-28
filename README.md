@@ -86,6 +86,25 @@ for (errors) |e| switch (e.cause) {
 ```
 <!-- END GENERATED -->
 
+A format of the caller's own, a string's or a number's, is asserted wherever a schema names it.
+
+<!-- BEGIN GENERATED zig build docs -- format -->
+```zig
+const Callsign = struct {
+    fn check(_: *const strand_schema.custom.Format, _: std.mem.Allocator, text: []const u8) error{OutOfMemory}!bool {
+        if (text.len < 4 or text.len > 6) return false;
+        for (text) |c| if (!std.ascii.isUpper(c) and !std.ascii.isDigit(c)) return false;
+        return true;
+    }
+};
+const callsign: strand_schema.custom.Format = .{ .name = "callsign", .vtable = &.{ .check = Callsign.check } };
+var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"format\": \"callsign\"}", .{ .own_formats = &.{&callsign} });
+defer schema.deinit();
+std.debug.assert(try schema.validate(io, scratch, strand.json, "\"CT1ABC\"", .{}));
+std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"nobody\"", .{}));
+```
+<!-- END GENERATED -->
+
 ## Install
 
 Requires Zig 0.17.1. Fetch with

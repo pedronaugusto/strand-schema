@@ -161,6 +161,20 @@ std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"e30=\"", .{})
 ```
 <!-- END GENERATED -->
 
+An unknown keyword is an annotation, and most are a misspelling. `.unknown_keywords = .report` lists
+them.
+
+<!-- BEGIN GENERATED zig build docs -- unknown -->
+```zig
+var schema = try strand_schema.Schema.compile(gpa, io, strand.json,
+    \\{"properties": {"name": {"type": "string", "maxLenght": 40}}}
+, .{ .unknown_keywords = .report });
+defer schema.deinit();
+std.debug.assert(schema.unknown().len == 1);
+std.debug.assert(std.mem.eql(u8, schema.unknown()[0].location, "urn:strand:schema#/properties/name/maxLenght"));
+```
+<!-- END GENERATED -->
+
 ## Install
 
 Requires Zig 0.17.1. Fetch with

@@ -314,6 +314,15 @@ pub fn keyword(d: Dialect, text: []const u8) ?struct { Keyword, Vocabulary } {
     return .{ k, vocabularyOf(d, k) };
 }
 
+/// Whether `text`, no keyword of `d`, has a place in its schemas all the same:
+/// an extension of OpenAPI's, `x-` and a name, or `definitions` where `$defs`
+/// replaced it, which the later meta-schemas still list.
+pub fn hasPlace(d: Dialect, text: []const u8) bool {
+    if (d == .openapi3_0) return std.mem.startsWith(u8, text, "x-");
+    const k = by_name.get(text) orelse return false;
+    return k == .definitions and rules(d).vocabularies;
+}
+
 /// The keyword `text` spells, in `d` where the drafts spell one differently:
 /// the identifier.
 fn spelled(d: Dialect, text: []const u8) ?Keyword {

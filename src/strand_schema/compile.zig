@@ -12,6 +12,7 @@ const strand = @import("strand");
 const Limits = @import("Limits.zig");
 const Decimal = @import("Decimal.zig");
 const Loader = @import("Loader.zig");
+const Location = @import("Location.zig");
 const canonical = @import("canonical.zig");
 const dialect = @import("dialect.zig");
 const registry = @import("registry.zig");
@@ -60,6 +61,11 @@ pub const Options = struct {
     /// it holds is valid against `contentSchema`. An encoding or a media type
     /// strand does not know stays an annotation.
     content: enum { annotate, assert } = .annotate,
+    /// A member of a schema that means nothing in its draft is an annotation,
+    /// as every draft has it, and more often a misspelled keyword: `.report`
+    /// lists each in `Program.unknown`, and each `format` strand has no
+    /// recognizer of. A schema nothing reaches is not compiled, nor listed.
+    unknown_keywords: enum { ignore, report } = .ignore,
     /// A `pattern` or `patternProperties` spectra cannot run in linear time
     /// (a backreference, a lookbehind, a nested lookaround): refused with
     /// `UnsupportedPattern`, or left unchecked and listed in
@@ -157,6 +163,8 @@ const Compiler = struct {
     options: Options,
     /// Keywords left unchecked, for `Program.downgrades`.
     downgrades: std.ArrayList(Program.Downgrade) = .empty,
+    /// What nothing reads, for `Program.unknown`.
+    unknown: std.ArrayList(Program.Unknown) = .empty,
     /// Each pattern compiled, by its text: one written twice is run by one.
     patterns: std.StringHashMapUnmanaged(*const spectra.Regex) = .empty,
     /// The construct spectra refused, for a diagnostic.
@@ -181,7 +189,7 @@ const Compiler = struct {
     /// The node a cycle or a chain was found at.
     culprit: ?Node = null,
     /// Bytes the program holds past the documents' own: the digits its
-    /// numbers have past their spelling, and the locations of its downgrades.
+    /// numbers have past their spelling, and the locations it names.
     held: usize = 0,
 
     fn run(c: *Compiler, root: ?*const Value, options: Options) Error!Program {
@@ -206,7 +214,8 @@ const Compiler = struct {
             if (scope.recursive_anchor) try recursive.append(c.arena, .{ .base = scope.base, .node = c.nodeAt(i) });
         }
         try c.checkCycles(dynamic.items, recursive.items);
-        return .{ .nodes = c.nodes.items, .instructions = c.instructions.items, .root = entries[0].node, .entries = if (options.entries.len > 0) entries else &.{}, .dynamic_anchors = dynamic.items, .recursive_roots = recursive.items, .downgrades = c.downgrades.items };
+        std.sort.block(Program.Unknown, c.unknown.items, {}, earlier);
+        return .{ .unknown = c.unknown.items, .nodes = c.nodes.items, .instructions = c.instructions.items, .root = entries[0].node, .entries = if (options.entries.len > 0) entries else &.{}, .dynamic_anchors = dynamic.items, .recursive_roots = recursive.items, .downgrades = c.downgrades.items };
     }
 
     /// The nodes validations may start at, the first where none is chosen:
@@ -270,12 +279,18 @@ const Compiler = struct {
         c.rules = dialect.rules(scope.dialect);
         const hiding = c.rules.ref_alone and member(members, "$ref") != null;
         for (members) |*m| {
-            const k, const vocabulary = dialect.keyword(scope.dialect, m.key) orelse continue;
+            const k, const vocabulary = dialect.keyword(scope.dialect, m.key) orelse {
+                if (!dialect.hasPlace(scope.dialect, m.key)) try c.unread(m.key, .keyword);
+                continue;
+            };
             if (hiding and k != .ref) continue;
             // `format` belongs to 2020-12's format-annotation and
             // format-assertion vocabularies both.
             const enabled = scope.vocabularies.contains(vocabulary) or (k == .format and scope.vocabularies.contains(.format_assertion));
-            if (vocabulary != .core and !enabled) continue;
+            if (vocabulary != .core and !enabled) {
+                try c.unread(m.key, .keyword);
+                continue;
+            }
             present.set(k, &m.value);
         }
         var ops: std.ArrayList(Program.Instruction) = .empty;
@@ -534,9 +549,9 @@ const Compiler = struct {
         for (c.options.own_formats) |own| {
             if (std.mem.eql(u8, own.name, name)) return c.emit(ops, .format, v, .{ .own_format = own });
         }
+        const kind = formats.Kind.fromName(name) orelse return c.unread(name, .format);
         const asserted = c.options.formats == .assert or scope.vocabularies.contains(.format_assertion);
         if (!asserted) return;
-        const kind = formats.Kind.fromName(name) orelse return;
         try c.emit(ops, .format, v, .{ .format = if (kind == .hostname and !c.rules.hostname_a_labels) .hostname_ascii else kind });
     }
 
@@ -702,6 +717,29 @@ const Compiler = struct {
         try c.hold(info.place.absoluteLength(info.base, k.name()));
         try c.downgrades.append(c.arena, .{ .location = try info.place.absolute(c.arena, info.base, k.name()), .construct = construct });
         return @intCast(c.downgrades.items.len - 1);
+    }
+
+    /// Lists `name`, a member of the schema being compiled or its `format`,
+    /// which nothing reads, where that is asked for.
+    fn unread(c: *Compiler, name: []const u8, kind: @FieldType(Program.Unknown, "kind")) Error!void {
+        if (c.options.unknown_keywords == .ignore) return;
+        const at = c.memo.get(c.at.?).?.raw(); // what is being compiled is a node
+        const info = c.nodes.items[at];
+        const token = switch (kind) {
+            .format => Keyword.format.name(),
+            .keyword => token: {
+                if (std.mem.findAny(u8, name, "~/") == null) break :token name;
+                var escaped: std.Io.Writer.Allocating = .init(c.arena);
+                Location.writeToken(&escaped.writer, name) catch return error.OutOfMemory;
+                break :token escaped.written();
+            },
+        };
+        try c.hold(info.place.absoluteLength(info.base, token));
+        try c.unknown.append(c.arena, .{ .location = try info.place.absolute(c.arena, info.base, token), .name = name, .kind = kind });
+    }
+
+    fn earlier(_: void, a: Program.Unknown, b: Program.Unknown) bool {
+        return std.mem.order(u8, a.location, b.location) == .lt;
     }
 
     /// The node a reference names, resolved against `scope`'s base.

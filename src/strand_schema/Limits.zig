@@ -43,7 +43,7 @@ work: usize = 128 * 1024 * 1024,
 /// The largest schema document compiled, and an eighth of what strand may
 /// allocate as it reads one. It bounds as much again of what the
 /// schema holds past its documents (the digits numbers have past their
-/// spelling, `0x1p4000`, and the locations of downgraded keywords), and of the
+/// spelling, `0x1p4000`, and the locations of downgraded and unknown keywords), and of the
 /// base URIs its `$id`s resolve to.
 schema_bytes: Bytes = .literal("4MiB"),
 /// Subschemas one compile makes.

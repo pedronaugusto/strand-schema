@@ -35,10 +35,23 @@ recursive_roots: []const RecursiveRoot = &.{},
 /// Keywords left unchecked because spectra cannot run their pattern in
 /// linear time (`unsupported_pattern = .downgrade`).
 downgrades: []const Downgrade = &.{},
+/// What a compiled schema says that nothing reads (`Options.unknown_keywords
+/// = .report`), in the order of their locations.
+unknown: []const Unknown = &.{},
 
 /// A keyword left unchecked: its absolute location, and the construct
 /// spectra named.
 pub const Downgrade = struct { location: []const u8, construct: []const u8 };
+
+/// A member of a schema that is no keyword of its draft, nor of the
+/// vocabularies its meta-schema turns on, or a `format` with no recognizer.
+pub const Unknown = struct {
+    /// Its absolute location.
+    location: []const u8,
+    /// The member's name, or the format's.
+    name: []const u8,
+    kind: enum { keyword, format },
+};
 
 /// A start, by the reference it was asked for with.
 pub const Entry = struct { reference: []const u8, node: Node };

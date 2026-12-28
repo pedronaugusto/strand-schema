@@ -44,6 +44,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Schema.Options.content = .assert`: a string is decoded by its `contentEncoding` (RFC 4648's, read
   strictly), is a JSON document where its `contentMediaType` is JSON's, and that document is held to its
   `contentSchema`. They stay annotations unless asked for.
+- `Schema.Options.unknown_keywords = .report`: `Schema.unknown` lists each member of a schema compiled that
+  is no keyword of its draft, and each `format` with no recognizer, by location.
 - `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.
 
 ## [0.2.2] - 2026-12-28

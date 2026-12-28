@@ -16,6 +16,7 @@ pub const Record = output.Record;
 pub const Cause = output.Cause;
 
 pub const Downgrade = Program.Downgrade;
+pub const Unknown = Program.Unknown;
 
 /// What a validation gives beside its verdict. Each list asked for is empty
 /// once the call begins and stays so where the validation fails; otherwise it
@@ -41,6 +42,11 @@ pub const ValidateOptions = struct {
 /// the construct spectra refused.
 pub fn downgrades(s: *const Schema) []const Downgrade {
     return s.program.downgrades;
+}
+/// What the schemas compiled say that nothing reads, under `Options.unknown_keywords
+/// = .report`; empty otherwise.
+pub fn unknown(s: *const Schema) []const Unknown {
+    return s.program.unknown;
 }
 pub const Diagnostics = compiler.Diagnostics;
 pub const CompileError = compiler.Error;

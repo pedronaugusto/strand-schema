@@ -47,6 +47,7 @@ test "fuzz: compiling any bytes makes a schema or a named error" {
             const dialect = gen.enumValue(s, Dialect);
             var compiled = Schema.compile(testing.allocator, testing.io, strand.json, bytes, .{
                 .dialect = dialect,
+                .unknown_keywords = if (gen.boolean(s)) .report else .ignore,
                 .entries = if (gen.boolean(s)) &.{} else &.{ "#/$defs/n", "#" },
                 .formats = if (gen.boolean(s)) .assert else .annotate,
                 .unsupported_pattern = if (gen.boolean(s)) .downgrade else .refuse,

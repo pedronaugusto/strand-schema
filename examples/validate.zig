@@ -49,6 +49,7 @@ pub fn main(init: std.process.Init) !void {
     try openapi(gpa, io, scratch.allocator());
     try entries(gpa, io, scratch.allocator());
     try content(gpa, io, scratch.allocator());
+    try unknown(gpa, io);
 }
 
 /// What a program does with a failure's values: here, a line for each a
@@ -144,4 +145,18 @@ fn content(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void
     std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"e30=\"", .{}));
 
     // --- README:content ---
+}
+
+/// A schema looked over for what nothing in it reads.
+fn unknown(gpa: std.mem.Allocator, io: std.Io) !void {
+    // --- README:unknown ---
+
+    var schema = try strand_schema.Schema.compile(gpa, io, strand.json,
+        \\{"properties": {"name": {"type": "string", "maxLenght": 40}}}
+    , .{ .unknown_keywords = .report });
+    defer schema.deinit();
+    std.debug.assert(schema.unknown().len == 1);
+    std.debug.assert(std.mem.eql(u8, schema.unknown()[0].location, "urn:strand:schema#/properties/name/maxLenght"));
+
+    // --- README:unknown ---
 }

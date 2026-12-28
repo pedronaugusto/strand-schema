@@ -1307,7 +1307,8 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, appl
     for (applied.owners, 0..) |owner, k| {
         const outcome = inner.outcome(k);
         const s = &at.slots.items[owner.slot];
-        if (outcome != .invalid) if (s.gathered) |g| try gather(e, at, s, g, inner, k, owner, index);
+        // Invalid already, the slot annotates nothing whatever follows.
+        if (outcome != .invalid and s.outcome != .invalid) if (s.gathered) |g| try gather(e, at, s, g, inner, k, owner, index);
         switch (owner.kind) {
             .all => {
                 switch (outcome) {
@@ -1335,7 +1336,7 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, appl
             .unevaluated => switch (outcome) {
                 // What it annotates depends on whether anything else did, so
                 // where that is asked for, `settle` sets it.
-                .valid => if (s.gathered == null) s.evaluated.set(j),
+                .valid => if (s.gathered == null or s.outcome == .invalid) s.evaluated.set(j),
                 .undecided => s.possible.set(j),
                 .invalid => {},
             },

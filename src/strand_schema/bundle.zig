@@ -86,6 +86,8 @@ pub fn dereference(arena: std.mem.Allocator, io: std.Io, root: *const Value, ent
 fn reading(arena: std.mem.Allocator, io: std.Io, options: Options) Registry {
     var r: Registry = .init(arena, io, options.loader, options.limits);
     r.own_keywords = options.own_keywords;
+    // The document a diagnostic names before any other is read.
+    r.failed = options.retrieval orelse registry.default_base;
     return r;
 }
 

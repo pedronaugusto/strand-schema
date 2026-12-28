@@ -173,7 +173,9 @@ test "what is written doubles at each schema referred to twice, and is bounded; 
         deep = .{ .array = items };
     }
     try expect.failure(error.TooLarge, bundle.dereference(a, testing.io, &deep, "#", .{}));
-    try expect.failure(error.TooLarge, bundle.bundle(a, testing.io, &deep, .{}));
+    var diagnostics: Schema.Diagnostics = .{};
+    try expect.failure(error.TooLarge, bundle.bundle(a, testing.io, &deep, .{ .retrieval = "http://example.com/deep", .diagnostics = &diagnostics }));
+    try testing.expectEqualStrings("http://example.com/deep", diagnostics.location());
 }
 
 test "memory running out as a schema is bundled or dereferenced is that error and nothing is lost" {

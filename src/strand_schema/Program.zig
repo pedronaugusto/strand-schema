@@ -72,6 +72,8 @@ pub const Name = struct {
 pub const Instruction = struct {
     /// The keyword it was compiled from, which a keyword location names.
     keyword: dialect.Keyword,
+    /// The keyword's value in the schema, what a failure reports of it.
+    value: *const strand.json.Value,
     op: Op,
 };
 

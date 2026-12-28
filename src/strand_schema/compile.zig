@@ -283,8 +283,9 @@ const Compiler = struct {
         return a.op.cost() < b.op.cost();
     }
 
-    fn emit(c: *Compiler, ops: *std.ArrayList(Program.Instruction), k: Keyword, op: Op) Error!void {
-        try ops.append(c.arena, .{ .keyword = k, .op = op });
+    /// The instruction `op` of keyword `k`, whose value is `v`.
+    fn emit(c: *Compiler, ops: *std.ArrayList(Program.Instruction), k: Keyword, v: *const Value, op: Op) Error!void {
+        try ops.append(c.arena, .{ .keyword = k, .value = v, .op = op });
     }
 
     /// The instructions of a schema's keywords, `present` holding each one's
@@ -304,26 +305,26 @@ const Compiler = struct {
             const k = entry.key;
             c.keyword = k;
             switch (k) {
-                .type => try c.emit(ops, k, .{ .type = try types(v) }),
-                .@"const" => try c.emit(ops, k, .{ .@"const" = try c.encoding(v) }),
+                .type => try c.emit(ops, k, v, .{ .type = try types(v) }),
+                .@"const" => try c.emit(ops, k, v, .{ .@"const" = try c.encoding(v) }),
                 .@"enum" => {
                     const items = try array(v);
                     const out = try c.arena.alloc([]const u8, items.len);
                     for (items, out) |*item, *o| o.* = try c.encoding(item);
-                    try c.emit(ops, k, .{ .@"enum" = out });
+                    try c.emit(ops, k, v, .{ .@"enum" = out });
                 },
-                .minimum => try c.emit(ops, k, .{ .minimum = try c.decimal(v) }),
-                .exclusive_minimum => try c.emit(ops, k, .{ .exclusive_minimum = try c.decimal(v) }),
-                .maximum => try c.emit(ops, k, .{ .maximum = try c.decimal(v) }),
-                .exclusive_maximum => try c.emit(ops, k, .{ .exclusive_maximum = try c.decimal(v) }),
+                .minimum => try c.emit(ops, k, v, .{ .minimum = try c.decimal(v) }),
+                .exclusive_minimum => try c.emit(ops, k, v, .{ .exclusive_minimum = try c.decimal(v) }),
+                .maximum => try c.emit(ops, k, v, .{ .maximum = try c.decimal(v) }),
+                .exclusive_maximum => try c.emit(ops, k, v, .{ .exclusive_maximum = try c.decimal(v) }),
                 .multiple_of => {
                     const divisor = try c.decimal(v);
                     if (divisor.isZero() or divisor.negative) return error.Invalid;
-                    try c.emit(ops, k, .{ .multiple_of = divisor });
+                    try c.emit(ops, k, v, .{ .multiple_of = divisor });
                 },
-                .min_length => try c.emit(ops, k, .{ .min_length = try c.count(v) }),
-                .max_length => try c.emit(ops, k, .{ .max_length = try c.count(v) }),
-                .pattern => try c.emit(ops, k, switch (try c.regex(try string(v), k)) {
+                .min_length => try c.emit(ops, k, v, .{ .min_length = try c.count(v) }),
+                .max_length => try c.emit(ops, k, v, .{ .max_length = try c.count(v) }),
+                .pattern => try c.emit(ops, k, v, switch (try c.regex(try string(v), k)) {
                     .run => |re| .{ .pattern = re },
                     .unchecked => |index| .{ .unchecked_pattern = index },
                 }),
@@ -331,45 +332,45 @@ const Compiler = struct {
                     const name = try string(v);
                     const asserted = c.options.formats == .assert or scope.vocabularies.contains(.format_assertion);
                     // An unknown format is an annotation.
-                    if (asserted) if (formats.Kind.fromName(name)) |kind| try c.emit(ops, k, .{ .format = kind });
+                    if (asserted) if (formats.Kind.fromName(name)) |kind| try c.emit(ops, k, v, .{ .format = kind });
                 },
-                .min_items => try c.emit(ops, k, .{ .min_items = try c.count(v) }),
-                .max_items => try c.emit(ops, k, .{ .max_items = try c.count(v) }),
-                .unique_items => if (try boolean(v)) try c.emit(ops, k, .unique_items),
-                .min_properties => try c.emit(ops, k, .{ .min_properties = try c.count(v) }),
-                .max_properties => try c.emit(ops, k, .{ .max_properties = try c.count(v) }),
-                .required => try c.emit(ops, k, .{ .required = try strings(c.arena, v) }),
-                .properties => try c.emit(ops, k, .{ .properties = try c.propertyList(v) }),
-                .pattern_properties => try c.emit(ops, k, switch (patterned) {
+                .min_items => try c.emit(ops, k, v, .{ .min_items = try c.count(v) }),
+                .max_items => try c.emit(ops, k, v, .{ .max_items = try c.count(v) }),
+                .unique_items => if (try boolean(v)) try c.emit(ops, k, v, .unique_items),
+                .min_properties => try c.emit(ops, k, v, .{ .min_properties = try c.count(v) }),
+                .max_properties => try c.emit(ops, k, v, .{ .max_properties = try c.count(v) }),
+                .required => try c.emit(ops, k, v, .{ .required = try strings(c.arena, v) }),
+                .properties => try c.emit(ops, k, v, .{ .properties = try c.propertyList(v) }),
+                .pattern_properties => try c.emit(ops, k, v, switch (patterned) {
                     .entries => |list| .{ .pattern_properties = list },
                     .unchecked => |index| .{ .unchecked_members = index },
                 }),
                 .additional_properties => try c.additionalProperties(ops, patterned, v),
-                .property_names => try c.emit(ops, k, .{ .property_names = try c.schema(v) }),
+                .property_names => try c.emit(ops, k, v, .{ .property_names = try c.schema(v) }),
                 .dependent_required => {
                     const entries = try object(v);
                     const out = try c.arena.alloc(Program.Dependency, entries.len);
                     for (entries, out) |e, *o| o.* = .{ .name = e.key, .required = try strings(c.arena, &e.value) };
-                    try c.emit(ops, k, .{ .dependent_required = out });
+                    try c.emit(ops, k, v, .{ .dependent_required = out });
                 },
-                .dependent_schemas => try c.emit(ops, k, .{ .dependent_schemas = try c.propertyList(v) }),
+                .dependent_schemas => try c.emit(ops, k, v, .{ .dependent_schemas = try c.propertyList(v) }),
                 .dependencies => try c.dependencies(ops, v),
-                .all_of => try c.emit(ops, k, .{ .all_of = try c.schemaList(v) }),
-                .any_of => try c.emit(ops, k, .{ .any_of = try c.schemaList(v) }),
-                .one_of => try c.emit(ops, k, .{ .one_of = try c.schemaList(v) }),
-                .not => try c.emit(ops, k, .{ .not = try c.schema(v) }),
+                .all_of => try c.emit(ops, k, v, .{ .all_of = try c.schemaList(v) }),
+                .any_of => try c.emit(ops, k, v, .{ .any_of = try c.schemaList(v) }),
+                .one_of => try c.emit(ops, k, v, .{ .one_of = try c.schemaList(v) }),
+                .not => try c.emit(ops, k, v, .{ .not = try c.schema(v) }),
                 .@"if" => {
                     const then = if (present.get(.then)) |t| try c.schema(t) else null;
                     const otherwise = if (present.get(.@"else")) |e| try c.schema(e) else null;
-                    try c.emit(ops, k, .{ .conditional = .{ .@"if" = try c.schema(v), .then = then, .@"else" = otherwise } });
+                    try c.emit(ops, k, v, .{ .conditional = .{ .@"if" = try c.schema(v), .then = then, .@"else" = otherwise } });
                 },
                 // Read with `if`; alone, they do nothing.
                 .then, .@"else" => {},
-                .prefix_items => try c.emit(ops, k, .{ .prefix_items = try c.schemaList(v) }),
+                .prefix_items => try c.emit(ops, k, v, .{ .prefix_items = try c.schemaList(v) }),
                 .items => try c.itemsKeyword(ops, d, present, v),
                 // Only after an array `items`; otherwise it does nothing.
                 .additional_items => if (present.get(.items)) |items| if (items.* == .array) {
-                    try c.emit(ops, k, .{ .items = .{ .from = items.array.len, .node = try c.schema(v) } });
+                    try c.emit(ops, k, v, .{ .items = .{ .from = items.array.len, .node = try c.schema(v) } });
                 },
                 .contains => {
                     var min: u64 = 1;
@@ -377,15 +378,15 @@ const Compiler = struct {
                     if (present.get(.min_contains)) |m| min = try c.count(m);
                     if (present.get(.max_contains)) |m| max = try c.count(m);
                     c.keyword = k;
-                    try c.emit(ops, k, .{ .contains = .{ .node = try c.schema(v), .min = min, .max = max, .evaluates = d == .draft2020_12 } });
+                    try c.emit(ops, k, v, .{ .contains = .{ .node = try c.schema(v), .min = min, .max = max, .evaluates = d == .draft2020_12 } });
                 },
                 // Read with `contains`; alone, they do nothing.
                 .min_contains, .max_contains => _ = try c.count(v),
-                .ref => try c.emit(ops, k, .{ .ref = try c.reference(scope, try string(v)) }),
+                .ref => try c.emit(ops, k, v, .{ .ref = try c.reference(scope, try string(v)) }),
                 .dynamic_ref => try c.dynamicRef(ops, v, scope),
                 .recursive_ref => try c.recursiveRef(ops, v, scope),
-                .unevaluated_items => try c.emit(ops, k, .{ .unevaluated_items = try c.schema(v) }),
-                .unevaluated_properties => try c.emit(ops, k, .{ .unevaluated_properties = try c.schema(v) }),
+                .unevaluated_items => try c.emit(ops, k, v, .{ .unevaluated_items = try c.schema(v) }),
+                .unevaluated_properties => try c.emit(ops, k, v, .{ .unevaluated_properties = try c.schema(v) }),
                 // Read by the registry, or annotations.
                 .id, .schema, .anchor, .dynamic_anchor, .recursive_anchor, .vocabulary, .comment, .defs, .definitions => {},
                 .title, .description, .default, .deprecated, .read_only, .write_only, .examples => {},
@@ -403,12 +404,12 @@ const Compiler = struct {
         // left unchecked, so is it.
         const list = switch (patterned) {
             .entries => |list| list,
-            .unchecked => return c.emit(ops, k, .{ .unchecked_members = try c.downgrade(k, "patternProperties") }),
+            .unchecked => return c.emit(ops, k, v, .{ .unchecked_members = try c.downgrade(k, "patternProperties") }),
         };
         const regexes = try c.arena.alloc(*const spectra.Regex, list.len);
         for (list, regexes) |pp, *re| re.* = pp.pattern;
         c.keyword = k;
-        try c.emit(ops, k, .{ .additional_properties = .{ .node = try c.schema(v), .patterns = regexes } });
+        try c.emit(ops, k, v, .{ .additional_properties = .{ .node = try c.schema(v), .patterns = regexes } });
     }
 
     /// `items`: from past `prefixItems` in 2020-12; a list or one schema in
@@ -418,12 +419,12 @@ const Compiler = struct {
         switch (d) {
             .draft2020_12 => {
                 const from: u64 = if (present.get(.prefix_items)) |p| (try array(p)).len else 0;
-                try c.emit(ops, k, .{ .items = .{ .from = from, .node = try c.schema(v) } });
+                try c.emit(ops, k, v, .{ .items = .{ .from = from, .node = try c.schema(v) } });
             },
             .draft7, .draft2019_09 => if (v.* == .array) {
-                try c.emit(ops, k, .{ .prefix_items = try c.schemaList(v) });
+                try c.emit(ops, k, v, .{ .prefix_items = try c.schemaList(v) });
             } else {
-                try c.emit(ops, k, .{ .items = .{ .from = 0, .node = try c.schema(v) } });
+                try c.emit(ops, k, v, .{ .items = .{ .from = 0, .node = try c.schema(v) } });
             },
         }
     }
@@ -435,7 +436,7 @@ const Compiler = struct {
         const target = try c.reference(scope, text);
         const anchor = try c.registry.dynamicAnchorName(scope.base, text);
         if (anchor) |name| try c.dynamic_names.put(c.arena, name, {});
-        try c.emit(ops, .dynamic_ref, .{ .dynamic_ref = .{ .node = target, .anchor = anchor } });
+        try c.emit(ops, .dynamic_ref, v, .{ .dynamic_ref = .{ .node = target, .anchor = anchor } });
     }
 
     /// `$recursiveRef`: dynamic where the schema it names is a recursive
@@ -444,7 +445,7 @@ const Compiler = struct {
         const target = try c.reference(scope, try string(v));
         const anchored = c.scopes.items[target.raw()].recursive_anchor;
         if (anchored) c.recursive = true;
-        try c.emit(ops, .recursive_ref, .{ .recursive_ref = .{ .node = target, .anchored = anchored } });
+        try c.emit(ops, .recursive_ref, v, .{ .recursive_ref = .{ .node = target, .anchored = anchored } });
     }
 
     /// draft-07's `dependencies`: names required, or a schema applied, when
@@ -457,8 +458,8 @@ const Compiler = struct {
             .array => try required.append(c.arena, .{ .name = e.key, .required = try strings(c.arena, &e.value) }),
             else => try schemas.append(c.arena, .{ .name = e.key, .node = try c.schema(&e.value) }),
         };
-        if (required.items.len > 0) try c.emit(ops, .dependencies, .{ .dependent_required = required.items });
-        if (schemas.items.len > 0) try c.emit(ops, .dependencies, .{ .dependent_schemas = schemas.items });
+        if (required.items.len > 0) try c.emit(ops, .dependencies, v, .{ .dependent_required = required.items });
+        if (schemas.items.len > 0) try c.emit(ops, .dependencies, v, .{ .dependent_schemas = schemas.items });
     }
 
     /// A subschema in a keyword's value.

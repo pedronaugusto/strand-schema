@@ -32,10 +32,12 @@ const Program = @import("Program.zig");
 const Pointer = @import("Location.zig");
 const dialect = @import("dialect.zig");
 const formats = @import("formats.zig");
+const output = @import("output.zig");
 const spectra = @import("spectra");
 
 const Node = Program.Node;
 const Value = strand.json.Value;
+const Cause = output.Cause;
 
 /// What a schema makes of a value. Valid and invalid hold whatever the
 /// keywords left unchecked (`Program.downgrades`) would have said; undecided
@@ -59,6 +61,10 @@ pub const Error = error{
     /// The validation's `Io` was canceled; it checks once per MiB read.
     Canceled,
 };
+
+/// The longest number the evaluator spells itself, a binary format's: the
+/// text of a longer one is the reader's, which lasts as long as the validation.
+const made_number_bytes = 64;
 
 /// How much of the instance is read between checks for cancellation.
 const cancel_interval = 1 << 20;
@@ -94,18 +100,7 @@ pub const Failure = struct {
     node: Node,
     /// Null for the schema itself, `false`.
     keyword: ?dialect.Keyword,
-    message: []const u8,
-};
-
-/// Why an invalid instance is invalid: one failing keyword.
-pub const Record = struct {
-    /// The JSON Pointer to the value that failed.
-    instance_location: []const u8,
-    /// The path through the schema to the keyword, references and all.
-    keyword_location: []const u8,
-    /// The keyword's absolute location: its resource's URI and the pointer.
-    absolute_keyword_location: []const u8,
-    message: []const u8,
+    cause: Cause,
 };
 
 /// One validation's work: the program, where its slots come from, and the
@@ -191,7 +186,7 @@ pub const Evaluator = struct {
         // Counted once it exists, so `close` gives back exactly the slots there are.
         e.frames += 1;
         if (info.verdict != .keywords) {
-            if (info.verdict == .none) try e.fail(at, index, null, "the schema is false");
+            if (info.verdict == .none) try e.fail(at, index, null, .false_schema);
             return index;
         }
         var children: std.ArrayList(Node) = .empty;
@@ -249,14 +244,15 @@ pub const Evaluator = struct {
     }
 
     /// Marks the slot at `index` failed and, collecting, keeps why: the
-    /// keyword (null for the schema itself) and a message.
-    fn fail(e: *Evaluator, at: *Location, index: u32, keyword: ?dialect.Keyword, why: []const u8) Error!void {
+    /// keyword (null for the schema itself) and its cause, what that points to
+    /// in `at`'s memory or lasting as long as the validation.
+    fn fail(e: *Evaluator, at: *Location, index: u32, keyword: ?dialect.Keyword, cause: Cause) Error!void {
         const s = &at.slots.items[index];
         s.outcome = .invalid;
         if (!e.collect or s.errors.items.len >= e.limits.errors) return;
-        const instance = at.where orelse try e.keepSteps(at, e.instance.steps.constItems());
+        const instance = at.where orelse try e.keepAll(at, Pointer.Step, e.instance.steps.constItems());
         at.where = instance;
-        try e.keepFailure(at, s, .{ .instance = instance, .path = s.path, .node = s.node, .keyword = keyword, .message = why });
+        try e.keepFailure(at, s, .{ .instance = instance, .path = s.path, .node = s.node, .keyword = keyword, .cause = cause });
     }
 
     /// The failures of `inner`'s root `k`, which failed slot `s` of `at`,
@@ -271,8 +267,9 @@ pub const Evaluator = struct {
             var kept = failure;
             // One value's failures share where it is, and one schema's how it
             // was reached.
-            kept.instance = if (last != null and last.?.of.instance.ptr == failure.instance.ptr) last.?.kept.instance else try e.keepSteps(at, failure.instance);
+            kept.instance = if (last != null and last.?.of.instance.ptr == failure.instance.ptr) last.?.kept.instance else try e.keepAll(at, Pointer.Step, failure.instance);
             kept.path = if (last != null and last.?.of.path == failure.path) last.?.kept.path else try e.keepPath(at, failure.path, s.path);
+            kept.cause = try e.keepCause(at, failure.cause);
             try e.keepFailure(at, s, kept);
             last = .{ .of = failure, .kept = kept };
         }
@@ -285,9 +282,25 @@ pub const Evaluator = struct {
         try s.errors.append(at.memory, @intCast(at.failures.items.len - 1));
     }
 
-    fn keepSteps(e: *Evaluator, at: *Location, steps: []const Pointer.Step) Error![]const Pointer.Step {
-        try e.charge(at, @sizeOf(Pointer.Step) * steps.len);
-        return at.memory.dupe(Pointer.Step, steps);
+    fn keepAll(e: *Evaluator, at: *Location, comptime T: type, items: []const T) Error![]const T {
+        try e.charge(at, @sizeOf(T) * items.len);
+        return at.memory.dupe(T, items);
+    }
+
+    /// `cause`, a child's, with what its memory held in `at`'s. The names are
+    /// the schema's or the reader's, which last.
+    fn keepCause(e: *Evaluator, at: *Location, cause: Cause) Error!Cause {
+        var kept = cause;
+        switch (kept) {
+            .minimum, .exclusive_minimum, .maximum, .exclusive_maximum, .multiple_of => |*b| if (b.found.len <= made_number_bytes) {
+                b.found = try e.keepAll(at, u8, b.found);
+            },
+            .one_of, .unevaluated_items => |*list| list.* = try e.keepAll(at, u64, list.*),
+            .required, .unevaluated_properties => |*list| list.* = try e.keepAll(at, []const u8, list.*),
+            .dependent_required => |*list| list.* = try e.keepAll(at, Cause.Dependent, list.*),
+            else => {},
+        }
+        return kept;
     }
 
     /// `path` down to `kept`, which it goes through and `at` holds already.
@@ -308,7 +321,7 @@ pub const Evaluator = struct {
     }
 
     /// `failure` written out, on the validation's scratch.
-    pub fn record(e: *const Evaluator, failure: Failure) error{OutOfMemory}!Record {
+    pub fn record(e: *const Evaluator, failure: Failure) error{OutOfMemory}!output.Record {
         var instance: std.Io.Writer.Allocating = .init(e.scratch);
         Pointer.writeSteps(&instance.writer, failure.instance) catch return error.OutOfMemory;
         // The path is linked from its last step to its first.
@@ -322,11 +335,15 @@ pub const Evaluator = struct {
         const name: ?[]const u8 = if (failure.keyword) |k| k.name() else null;
         if (name) |n| path.writer.print("/{s}", .{n}) catch return error.OutOfMemory;
         const info = e.program.node(failure.node);
+        var message: std.Io.Writer.Allocating = .init(e.scratch);
+        const cause = placed(failure);
+        cause.write(&message.writer) catch return error.OutOfMemory;
         return .{
             .instance_location = instance.written(),
             .keyword_location = path.written(),
             .absolute_keyword_location = try info.place.absolute(e.scratch, info.base, name),
-            .message = failure.message,
+            .cause = cause,
+            .message = message.written(),
         };
     }
 
@@ -406,8 +423,13 @@ pub const Location = struct {
     unique: bool = false,
     /// What the value read here is, where it is a container.
     container: enum { none, object, array } = .none,
-    /// Two items of the array are equal.
-    duplicate: bool = false,
+    /// The first two equal items of the array, by position; where errors are
+    /// not kept, only that there are two.
+    duplicate: ?Cause.Pair = null,
+    /// Collecting: where each item lies, for `uniqueItems`, and each member's
+    /// name, for `unevaluatedProperties`.
+    starts: std.ArrayList(usize) = .empty,
+    members: std.ArrayList([]const u8) = .empty,
     /// Where each distinct item so far lies, by its hash, for `uniqueItems`:
     /// under the next free one where another item had the same.
     distinct: Distinct = .empty,
@@ -522,36 +544,33 @@ fn writePath(w: *std.Io.Writer, steps: []const *const Path) std.Io.Writer.Error!
     }
 }
 
-/// Why an instruction failed, in a few words.
-fn message(op: Program.Op) []const u8 {
-    return switch (op) {
-        .type => "the value is not of the type the schema names",
-        .@"const" => "the value is not the one the schema requires",
-        .@"enum" => "the value is not one of those the schema lists",
-        .minimum => "the number is below the minimum",
-        .exclusive_minimum => "the number is not above the exclusive minimum",
-        .maximum => "the number is above the maximum",
-        .exclusive_maximum => "the number is not below the exclusive maximum",
-        .multiple_of => "the number is not a multiple of the divisor",
-        .min_length => "the string is shorter than the minimum length",
-        .max_length => "the string is longer than the maximum length",
-        .pattern => "the string does not match the pattern",
-        .format => "the string is not of the format",
-        .min_items => "the array has fewer items than the minimum",
-        .max_items => "the array has more items than the maximum",
-        .unique_items => "the array has two equal items",
-        .contains => "the array has too few or too many items matching contains",
-        .min_properties => "the object has fewer members than the minimum",
-        .max_properties => "the object has more members than the maximum",
-        .required => "a required member is missing",
-        .dependent_required => "a member another member requires is missing",
-        .property_names => "a member's name is invalid",
-        .any_of => "no subschema of anyOf is valid",
-        .one_of => "not exactly one subschema of oneOf is valid",
-        .not => "the subschema of not is valid",
-        .unevaluated_items => "an item no other keyword evaluated is invalid",
-        .unevaluated_properties => "a member no other keyword evaluated is invalid",
-        else => "the subschema is invalid",
+/// What a failure over a scalar `v` turned on.
+fn scalarCause(ins: Program.Instruction, v: Value) Cause {
+    return switch (ins.op) {
+        .minimum => .{ .minimum = .{ .limit = ins.value.number, .found = v.number } },
+        .exclusive_minimum => .{ .exclusive_minimum = .{ .limit = ins.value.number, .found = v.number } },
+        .maximum => .{ .maximum = .{ .limit = ins.value.number, .found = v.number } },
+        .exclusive_maximum => .{ .exclusive_maximum = .{ .limit = ins.value.number, .found = v.number } },
+        .multiple_of => .{ .multiple_of = .{ .limit = ins.value.number, .found = v.number } },
+        .min_length => |m| .{ .min_length = .{ .limit = m, .found = codePoints(v.string) } },
+        .max_length => |m| .{ .max_length = .{ .limit = m, .found = codePoints(v.string) } },
+        .pattern => .{ .pattern = ins.value.string },
+        .format => .{ .format = ins.value.string },
+        else => aegis.assert.never("no other instruction fails over a scalar alone"),
+    };
+}
+
+/// A failure's cause as its record gives it: of a `false` schema, the member
+/// or the item where a keyword over them led to it.
+fn placed(failure: Failure) Cause {
+    if (failure.cause != .false_schema or failure.instance.len == 0) return failure.cause;
+    const path = failure.path orelse return failure.cause;
+    return switch (path.keyword) {
+        .properties, .pattern_properties, .additional_properties, .prefix_items, .items, .additional_items => switch (failure.instance[failure.instance.len - 1]) {
+            .name => |name| .{ .unexpected_member = name },
+            .index => |i| .{ .unexpected_item = i },
+        },
+        else => failure.cause,
     };
 }
 
@@ -672,7 +691,7 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, message(ins.op));
+                try e.fail(at, @intCast(si), ins.keyword, scalarCause(ins, value));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
@@ -717,12 +736,29 @@ fn typeChecks(e: *Evaluator, at: *Location, kind: Kind, number: ?Decimal) Error!
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, message(ins.op));
+                try e.fail(at, @intCast(si), ins.keyword, typeCause(ins, kind, number));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
         }
     }
+}
+
+/// What a failure of `type`, `const` or `enum` turned on.
+fn typeCause(ins: Program.Instruction, kind: Kind, number: ?Decimal) Cause {
+    return switch (ins.op) {
+        .type => |types| .{ .type = .{ .expected = types, .found = switch (kind) {
+            .null => .null,
+            .boolean => .boolean,
+            .number => if (number.?.isInteger()) .integer else .number,
+            .string => .string,
+            .object => .object,
+            .array => .array,
+        } } },
+        .@"const" => .{ .@"const" = ins.value.* },
+        .@"enum" => .{ .@"enum" = ins.value.array },
+        else => aegis.assert.never("no other instruction is a check of a value's type or of the whole value"),
+    };
 }
 
 fn typeMatches(types: Program.Types, kind: Kind, number: ?Decimal) bool {
@@ -775,6 +811,10 @@ fn track(e: *Evaluator, at: *Location, index: u64) Error!void {
 fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !void {
     const index = if (at.slots.items.len > 0) at.slots.items[0].count else 0;
     try track(e, at, index);
+    if (e.collect and at.tracking) {
+        try e.charge(at, @sizeOf([]const u8));
+        try at.members.append(at.memory, key);
+    }
     const inner = try e.begin();
     defer e.close(inner);
     var roots: std.ArrayList(Root) = .empty;
@@ -814,7 +854,7 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
             .property_names => |n| switch (try nameOutcome(e, n, s.scope, key)) {
                 .valid => {},
                 .undecided => s.undecide(),
-                .invalid => try e.fail(at, slot, ins.keyword, message(ins.op)),
+                .invalid => try e.fail(at, slot, ins.keyword, .{ .property_names = key }),
             },
             else => {},
         };
@@ -867,12 +907,16 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
     if (e.collect) try e.instance.push(.{ .index = @intCast(i) });
     defer if (e.collect) e.instance.pop();
     // One equal pair settles `uniqueItems`.
-    if (!at.unique or at.duplicate) return child(e, at, inner, compound, roots.items, owners.items, i, null);
+    if (!at.unique or at.duplicate != null) return child(e, at, inner, compound, roots.items, owners.items, i, null);
     // `uniqueItems`: the item read whole once for its encoding and its keyed
     // hash; an equal hash compares encodings, the earlier item read again.
     const held = try compound.hold();
     const encoding = try encodeHeld(e, inner, compound, held);
     try reserveDistinct(e, at);
+    if (e.collect) {
+        try e.charge(at, @sizeOf(usize));
+        try at.starts.append(at.memory, held.start);
+    }
     var key = std.crypto.auth.siphash.SipHash128(1, 3).toInt(encoding, &e.hash_key);
     while (true) : (key +%= 1) {
         const entry = at.distinct.getOrPutAssumeCapacity(key);
@@ -882,7 +926,8 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
         }
         const other = try encodeHeld(e, inner, compound, .{ .start = entry.value_ptr.start, .end = entry.value_ptr.end });
         if (std.mem.eql(u8, other, encoding)) {
-            at.duplicate = true;
+            const first = std.mem.findScalar(usize, at.starts.items, entry.value_ptr.start) orelse 0;
+            at.duplicate = .{ .first = first, .second = i };
             break;
         }
     }
@@ -992,6 +1037,49 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, root
     }
 }
 
+/// Collecting: each of `required` the object read does not have.
+fn missing(e: *Evaluator, at: *Location, info: *const Program.NodeInfo, s: *const Slot, required: []const []const u8) Error![]const []const u8 {
+    if (!e.collect) return &.{};
+    var names: std.ArrayList([]const u8) = .empty;
+    for (required) |name| if (!present(info, s, name)) try names.append(at.memory, name);
+    try e.charge(at, @sizeOf([]const u8) * names.items.len);
+    return names.items;
+}
+
+/// Collecting: each name a member the object read has requires, and it does
+/// not have.
+fn missingDependents(e: *Evaluator, at: *Location, info: *const Program.NodeInfo, s: *const Slot, deps: []const Program.Dependency) Error![]const Cause.Dependent {
+    if (!e.collect) return &.{};
+    var names: std.ArrayList(Cause.Dependent) = .empty;
+    for (deps) |dep| if (present(info, s, dep.name)) for (dep.required) |name| {
+        if (!present(info, s, name)) try names.append(at.memory, .{ .member = dep.name, .missing = name });
+    };
+    try e.charge(at, @sizeOf(Cause.Dependent) * names.items.len);
+    return names.items;
+}
+
+/// What a failure of an object's `s` turned on.
+fn objectCause(e: *Evaluator, at: *Location, info: *const Program.NodeInfo, s: *const Slot, ins: Program.Instruction) Error!Cause {
+    return switch (ins.op) {
+        .required => |list| .{ .required = try missing(e, at, info, s, list) },
+        .dependent_required => |deps| .{ .dependent_required = try missingDependents(e, at, info, s, deps) },
+        .min_properties => |m| .{ .min_properties = .{ .limit = m, .found = s.count } },
+        .max_properties => |m| .{ .max_properties = .{ .limit = m, .found = s.count } },
+        else => aegis.assert.never("no other instruction fails over an object's members alone"),
+    };
+}
+
+/// What a failure of an array's `s` turned on.
+fn arrayCause(at: *const Location, s: *const Slot, ins: Program.Instruction) Cause {
+    return switch (ins.op) {
+        .min_items => |m| .{ .min_items = .{ .limit = m, .found = s.count } },
+        .max_items => |m| .{ .max_items = .{ .limit = m, .found = s.count } },
+        .contains => |ct| .{ .contains = .{ .min = ct.min, .max = ct.max, .found = s.contained } },
+        .unique_items => .{ .unique_items = at.duplicate.? }, // it failed for one
+        else => aegis.assert.never("no other instruction fails over an array's items alone"),
+    };
+}
+
 fn finishObject(e: *Evaluator, at: *Location) Error!void {
     if (at.slots.items.len > 0 and at.slots.items[0].count > 0) try leaveUnchecked(e, at, .members);
     for (at.slots.items, 0..) |*s, si| {
@@ -1013,7 +1101,7 @@ fn finishObject(e: *Evaluator, at: *Location) Error!void {
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, message(ins.op));
+                try e.fail(at, @intCast(si), ins.keyword, try objectCause(e, at, info, s, ins));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
@@ -1033,11 +1121,11 @@ fn finishArray(e: *Evaluator, at: *Location) Error!void {
                     if (s.contained < ct.min or (ct.max != null and most > ct.max.?)) s.undecide();
                     break :pass most >= ct.min and (ct.max == null or s.contained <= ct.max.?);
                 },
-                .unique_items => !at.duplicate,
+                .unique_items => at.duplicate == null,
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, message(ins.op));
+                try e.fail(at, @intCast(si), ins.keyword, arrayCause(at, s, ins));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
@@ -1085,7 +1173,7 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
                 if (valid == 0 and undecided > 0) {
                     s.undecide();
                 } else if (valid == 0) {
-                    try e.fail(at, index, ins.keyword, message(ins.op));
+                    try e.fail(at, index, ins.keyword, .any_of);
                     for (first..link) |l| try adopt(e, at, index, @intCast(l));
                 }
             },
@@ -1104,13 +1192,13 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
                 if (valid <= 1 and undecided > 0) {
                     s.undecide();
                 } else if (valid != 1) {
-                    try e.fail(at, index, ins.keyword, message(ins.op));
+                    try e.fail(at, index, ins.keyword, .{ .one_of = try validBranches(e, at, at.links.items[first..link]) });
                     if (valid == 0) for (first..link) |l| try adopt(e, at, index, @intCast(l));
                 }
             },
             .not => {
                 switch (at.slots.items[at.links.items[link]].outcome) {
-                    .valid => try e.fail(at, index, ins.keyword, message(ins.op)),
+                    .valid => try e.fail(at, index, ins.keyword, .not),
                     .undecided => s.undecide(),
                     .invalid => {},
                 }
@@ -1135,21 +1223,54 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
                 link += 1;
             },
             // Each over its own kind of container only.
-            .unevaluated_items, .unevaluated_properties => if (at.tracking and at.container == (if (ins.op == .unevaluated_items) @as(@TypeOf(at.container), .array) else .object)) {
-                const count: usize = @intCast(s.count);
-                for (0..count) |j| if (!s.evaluated.isSet(j)) {
-                    if (s.possible.isSet(j)) {
-                        s.undecide();
-                        continue;
-                    }
-                    try e.fail(at, index, ins.keyword, message(ins.op));
-                    break;
-                };
-                if (count > 0) s.evaluated.setRangeValue(.{ .start = 0, .end = count }, true);
-            },
+            .unevaluated_items => if (at.tracking and at.container == .array) try unevaluated(e, at, index, ins),
+            .unevaluated_properties => if (at.tracking and at.container == .object) try unevaluated(e, at, index, ins),
             else => {},
         };
     }
+}
+
+/// Judges what nothing evaluated of the container by the slot's
+/// `unevaluated*`: refused where it cannot have been evaluated and is
+/// invalid, and evaluated from here on.
+fn unevaluated(e: *Evaluator, at: *Location, index: u32, ins: Program.Instruction) Error!void {
+    const s = &at.slots.items[index];
+    const count: usize = @intCast(s.count);
+    var refused = false;
+    var positions: std.ArrayList(u64) = .empty;
+    for (0..count) |j| if (!s.evaluated.isSet(j)) {
+        if (s.possible.isSet(j)) {
+            s.undecide();
+            continue;
+        }
+        refused = true;
+        // One decides; collecting, the first of them are named.
+        if (!e.collect or positions.items.len >= e.limits.errors) break;
+        try positions.append(at.memory, j);
+    };
+    if (refused) try e.fail(at, index, ins.keyword, if (ins.op == .unevaluated_items)
+        .{ .unevaluated_items = try e.keepAll(at, u64, positions.items) }
+    else
+        .{ .unevaluated_properties = try membersAt(e, at, positions.items) });
+    if (count > 0) s.evaluated.setRangeValue(.{ .start = 0, .end = count }, true);
+}
+
+/// The names of the members at `positions`, which a location that tracks
+/// them keeps where errors are asked for.
+fn membersAt(e: *Evaluator, at: *Location, positions: []const u64) Error![]const []const u8 {
+    try e.charge(at, @sizeOf([]const u8) * positions.len);
+    const names = try at.memory.alloc([]const u8, positions.len);
+    for (positions, names) |j, *name| name.* = at.members.items[@intCast(j)];
+    return names;
+}
+
+/// Collecting: which of the branches at `links` are valid, by position.
+fn validBranches(e: *Evaluator, at: *Location, links: []const u32) Error![]const u64 {
+    if (!e.collect) return &.{};
+    var positions: std.ArrayList(u64) = .empty;
+    for (links, 0..) |slot, k| if (at.slots.items[slot].outcome == .valid) try positions.append(at.memory, k);
+    try e.charge(at, @sizeOf(u64) * positions.items.len);
+    return positions.items;
 }
 
 /// The slot at `index` fails with its child at `link`: collecting, the

@@ -15,6 +15,7 @@ pub const dialect = @import("strand_schema/dialect.zig");
 pub const canonical = @import("strand_schema/canonical.zig");
 pub const Loader = @import("strand_schema/Loader.zig");
 pub const metaschemas = @import("strand_schema/metaschemas.zig");
+pub const output = @import("strand_schema/output.zig");
 pub const registry = @import("strand_schema/registry.zig");
 
 test {
@@ -26,10 +27,12 @@ test {
     _ = registry;
     _ = dialect;
     _ = canonical;
+    _ = output;
     _ = Program;
     _ = Schema;
     _ = @import("strand_schema/compile.zig");
     _ = @import("strand_schema/evaluate.zig");
+    _ = @import("strand_schema/cause_test.zig");
     _ = @import("strand_schema/formats.zig");
     _ = @import("strand_schema/formats_test.zig");
     _ = @import("strand_schema/fuzz_test.zig");

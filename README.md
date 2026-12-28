@@ -15,7 +15,7 @@ never rounded, and a number is its value in every spelling its format allows (`0
 keyword reaches, is passed over: its syntax is checked, and not whether a number in it is a NaN
 or past a limit. An invalid instance is `false`, never an error; asked for its `.errors`, a
 validation gives each failing keyword with its instance location, its keyword location and its
-absolute location.
+absolute location, a sentence, and its `cause`: the values it turned on, in typed fields.
 
 References resolve by RFC 3986 against `$id`, anchors and JSON Pointers, the official
 meta-schemas built in, remote documents only through a `Loader` the caller supplies.
@@ -64,6 +64,25 @@ std.debug.assert(std.mem.eql(u8, errors[0].instance_location, "/city"));
 // The same schema reads the same result from YAML.
 const yaml = "city: Porto\ncelsius: 18\n";
 std.debug.assert(try schema.validate(io, scratch.allocator(), strand.yaml, yaml, .{}));
+```
+<!-- END GENERATED -->
+
+A failure's `cause` is a union with a field for each kind of failure: the names that are missing,
+the limit and the number found, both as they were written, the member no schema allows.
+
+<!-- BEGIN GENERATED zig build docs -- causes -->
+```zig
+var errors: []const strand_schema.Schema.Record = &.{};
+_ = try schema.validate(io, scratch, strand.json, "{\"celsius\": -300, \"sky\": \"clear\"}", .{ .errors = &errors });
+for (errors) |e| switch (e.cause) {
+    .required => |names| std.debug.assert(std.mem.eql(u8, names[0], "city")),
+    .minimum => |b| {
+        std.debug.assert(std.mem.eql(u8, b.limit, "-273.15"));
+        std.debug.assert(std.mem.eql(u8, b.found, "-300"));
+    },
+    .unexpected_member => |name| std.debug.assert(std.mem.eql(u8, name, "sky")),
+    else => unreachable,
+};
 ```
 <!-- END GENERATED -->
 

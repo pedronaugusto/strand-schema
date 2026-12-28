@@ -7,11 +7,13 @@ const strand = @import("strand");
 const compiler = @import("compile.zig");
 const evaluate = @import("evaluate.zig");
 const Limits = @import("Limits.zig");
+const output = @import("output.zig");
 const Program = @import("Program.zig");
 const registry = @import("registry.zig");
 
 pub const Options = compiler.Options;
-pub const Record = evaluate.Record;
+pub const Record = output.Record;
+pub const Cause = output.Cause;
 
 pub const Downgrade = Program.Downgrade;
 
@@ -21,7 +23,7 @@ pub const Downgrade = Program.Downgrade;
 /// what it names may be the schema's, valid until its `deinit`.
 pub const ValidateOptions = struct {
     /// Why an invalid instance is invalid: each failing keyword on the path
-    /// to the verdict, up to `Limits.errors`. Null keeps no records, which is
+    /// to the verdict, with the values it turned on, up to `Limits.errors`. Null keeps no records, which is
     /// faster.
     errors: ?*[]const Record = null,
     /// The keywords left unchecked (`unsupported_pattern = .downgrade`) that
@@ -1012,7 +1014,7 @@ test "a validation that fails leaves both lists empty" {
     var s = try compile(testing.allocator, testing.io, strand.json, "{\"properties\": {\"a\": {\"pattern\": \"(a)\\\\1\"}, \"b\": {\"type\": \"string\"}}}", .{ .unsupported_pattern = .downgrade });
     defer s.deinit();
     // What the lists held before the call: another validation's.
-    const earlier_records = [_]Record{.{ .instance_location = "", .keyword_location = "/type", .absolute_keyword_location = "urn:strand:schema#/type", .message = "" }};
+    const earlier_records = [_]Record{.{ .instance_location = "", .keyword_location = "/type", .absolute_keyword_location = "urn:strand:schema#/type", .cause = .not, .message = "" }};
     const earlier_downgrades = [_]Downgrade{s.downgrades()[0]};
     var errors: []const Record = &earlier_records;
     var passed: []const Downgrade = &earlier_downgrades;

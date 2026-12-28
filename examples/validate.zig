@@ -43,4 +43,26 @@ pub fn main(init: std.process.Init) !void {
     std.debug.assert(try schema.validate(io, scratch.allocator(), strand.yaml, yaml, .{}));
 
     // --- README:validate ---
+
+    try causes(io, scratch.allocator(), &schema);
+}
+
+/// What a program does with a failure's values: here, a line for each a
+/// person can act on.
+fn causes(io: std.Io, scratch: std.mem.Allocator, schema: *const strand_schema.Schema) !void {
+    // --- README:causes ---
+
+    var errors: []const strand_schema.Schema.Record = &.{};
+    _ = try schema.validate(io, scratch, strand.json, "{\"celsius\": -300, \"sky\": \"clear\"}", .{ .errors = &errors });
+    for (errors) |e| switch (e.cause) {
+        .required => |names| std.debug.assert(std.mem.eql(u8, names[0], "city")),
+        .minimum => |b| {
+            std.debug.assert(std.mem.eql(u8, b.limit, "-273.15"));
+            std.debug.assert(std.mem.eql(u8, b.found, "-300"));
+        },
+        .unexpected_member => |name| std.debug.assert(std.mem.eql(u8, name, "sky")),
+        else => unreachable,
+    };
+
+    // --- README:causes ---
 }

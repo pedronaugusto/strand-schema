@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `Schema.Record` has a new field with no default, `Schema.Record.cause`. Its
+  `Schema.Record.message` is that cause in a sentence with its values, made for each record, where
+  it was one fixed text a keyword.
+- `Program.Instruction` has a new field with no default, `Program.Instruction.value`: the keyword's
+  value in the schema.
+
+### Added
+
+- `Schema.Cause`, on `Schema.Record.cause`: what a failing keyword turned on, in typed fields. The
+  names an object lacks, the limit and the number found as they were written, the member or item no
+  schema allows, the values a `const` or an `enum` names, the two items that are equal, the branches
+  of a `oneOf` that are valid. `output.Cause.write` writes the sentence.
+
 ## [0.2.2] - 2026-12-28
 
 ### Changed

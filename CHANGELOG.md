@@ -46,6 +46,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `contentSchema`. They stay annotations unless asked for.
 - `Schema.Options.unknown_keywords = .report`: `Schema.unknown` lists each member of a schema compiled that
   is no keyword of its draft, and each `format` with no recognizer, by location.
+- `Schema.validateValue`: a `strand.json.Value` or a `std.json.Value` already parsed, held to the schema by
+  the rules its text is, with the same options. `Schema.ValueError` is what it can fail with.
 - `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.
 
 ## [0.2.2] - 2026-12-28

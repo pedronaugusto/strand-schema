@@ -146,6 +146,17 @@ std.debug.assert(!try schemas.validate(io, scratch, strand.json, "[{\"city\": \"
 ```
 <!-- END GENERATED -->
 
+A value already parsed, strand's or the standard library's, is checked as its text is.
+
+<!-- BEGIN GENERATED zig build docs -- parsed -->
+```zig
+var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"required\": [\"city\"]}", .{});
+defer schema.deinit();
+const place = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"city\": \"Porto\"}", .{});
+std.debug.assert(try schema.validateValue(io, scratch, place, .{}));
+```
+<!-- END GENERATED -->
+
 A string that holds a document is checked as one where `.content = .assert` asks for it: its
 `contentEncoding`, its `contentMediaType` where that is JSON's, and its `contentSchema`.
 

@@ -50,6 +50,7 @@ pub fn main(init: std.process.Init) !void {
     try entries(gpa, io, scratch.allocator());
     try content(gpa, io, scratch.allocator());
     try unknown(gpa, io);
+    try parsed(gpa, io, scratch.allocator());
 }
 
 /// What a program does with a failure's values: here, a line for each a
@@ -159,4 +160,16 @@ fn unknown(gpa: std.mem.Allocator, io: std.Io) !void {
     std.debug.assert(std.mem.eql(u8, schema.unknown()[0].location, "urn:strand:schema#/properties/name/maxLenght"));
 
     // --- README:unknown ---
+}
+
+/// A value a program has parsed for itself.
+fn parsed(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void {
+    // --- README:parsed ---
+
+    var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"required\": [\"city\"]}", .{});
+    defer schema.deinit();
+    const place = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"city\": \"Porto\"}", .{});
+    std.debug.assert(try schema.validateValue(io, scratch, place, .{}));
+
+    // --- README:parsed ---
 }

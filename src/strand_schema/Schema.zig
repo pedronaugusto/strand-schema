@@ -8,6 +8,7 @@ const compiler = @import("compile.zig");
 const evaluate = @import("evaluate.zig");
 const Limits = @import("Limits.zig");
 const output = @import("output.zig");
+const parsed = @import("parsed.zig");
 const Program = @import("Program.zig");
 const registry = @import("registry.zig");
 
@@ -56,6 +57,9 @@ pub const CompileError = compiler.Error;
 pub fn ValidateError(comptime Format: type) type {
     return evaluate.Error || Format.ParseError(strand.core.Seeded(evaluate.Read)) || Format.ParseError(strand.json.Value);
 }
+
+/// Everything validating a value already parsed can fail with.
+pub const ValueError = evaluate.Error || parsed.TreeError;
 
 arena: *std.heap.ArenaAllocator,
 program: Program,
@@ -137,6 +141,46 @@ fn free(arena: *std.heap.ArenaAllocator) void {
 /// where a schema applies to the value, or it is compared: of any other the
 /// syntax alone is checked.
 pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
+    var text: Text(Format) = .{ .bytes = instance, .scratch = scratch, .parsing = .{ .limits = s.limits.instance(instance.len) } };
+    return s.judge(io, scratch, &text, options);
+}
+
+/// The same of a value already parsed, a `strand.json.Value` or a
+/// `std.json.Value`, by the same evaluator: the verdict is its text's. A
+/// number is what the value holds of it, so a `std.json.Value`'s float is the
+/// double it was rounded to. A string that is not UTF-8 is
+/// `error.InvalidUtf8`, one nested past `Limits.depth` `error.DepthLimit`, and
+/// what `const`, `enum` and `uniqueItems` compare of a `std.json.Value` is
+/// copied, within `Limits.allocation`. An object is taken to have each name
+/// once, as a reader leaves it. What `options` asks for may point into the
+/// value.
+pub fn validateValue(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, value: anytype, options: ValidateOptions) ValueError!bool {
+    var tree: parsed.Source(@TypeOf(value)) = .init(&value, scratch, s.limits);
+    return s.judge(io, scratch, &tree, options);
+}
+
+/// An instance in a format strand reads, as `judge` takes one.
+fn Text(comptime Format: type) type {
+    return struct {
+        bytes: []const u8,
+        scratch: std.mem.Allocator,
+        parsing: Format.ParseOptions,
+
+        const Error = ValidateError(Format);
+
+        fn whole(t: *@This()) Error!strand.json.Value {
+            return Format.parseLeaky(strand.json.Value, t.scratch, t.bytes, t.parsing);
+        }
+
+        fn read(t: *@This(), seed: evaluate.Read) Error!void {
+            return Format.parseLeakySeeded(seed, t.scratch, t.bytes, t.parsing);
+        }
+    };
+}
+
+/// The one validation: `source` is read `whole` where the root is compared, and
+/// by the evaluator's seed.
+fn judge(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, source: anytype, options: ValidateOptions) (evaluate.Error || @TypeOf(source.*).Error)!bool {
     if (options.errors) |out| out.* = &.{};
     if (options.downgraded) |out| out.* = &.{};
     var e: evaluate.Evaluator = .{ .program = &s.program, .scratch = scratch, .limits = s.limits, .hash_key = undefined, .collect = options.errors != null, .io = io };
@@ -149,14 +193,9 @@ pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, compti
         aegis.assert.invariant(e.depth == 0 and e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
     }
     try e.open(at, &.{.{ .node = options.entry orelse s.program.root, .scope = null }});
-    const parsing: Format.ParseOptions = .{ .limits = s.limits.instance(instance.len) };
-    if (at.wantsEncoding(&s.program)) {
-        // The root's own `const` or `enum`: the instance read whole once.
-        const whole = try Format.parseLeaky(strand.json.Value, scratch, instance, parsing);
-        at.encoding = try evaluate.encodingOf(&e, at, whole);
-    }
-    const read: evaluate.Read = .{ .e = &e, .at = at };
-    try Format.parseLeakySeeded(read, scratch, instance, parsing);
+    // The root's own `const` or `enum`: the instance read whole once.
+    if (at.wantsEncoding(&s.program)) at.encoding = try evaluate.encodingOf(&e, at, try source.whole());
+    try source.read(evaluate.Read{ .e = &e, .at = at });
     const outcome = at.outcome(0);
     const valid = outcome != .invalid;
     // Both lists are made before either is given, so running out of memory

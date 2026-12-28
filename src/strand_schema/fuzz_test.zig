@@ -76,6 +76,9 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
             var state: std.heap.ArenaAllocator = .init(testing.allocator);
             defer state.deinit();
             const verdict = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{}) catch return;
+            // Parsed already, it is the same instance.
+            const tree = strand.json.parseLeaky(strand.json.Value, state.allocator(), instance, .{ .limits = compiled.limits.instance(instance.len) }) catch return;
+            try expect.equal(verdict, try compiled.validateValue(testing.io, state.allocator(), tree, .{}));
             // Asked for its errors, it gives the same verdict, or meets a limit.
             var errors: []const Schema.Record = &.{};
             const explained = compiled.validate(testing.io, state.allocator(), strand.json, instance, .{ .errors = &errors }) catch |err| switch (err) {

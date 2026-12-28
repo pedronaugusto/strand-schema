@@ -326,6 +326,16 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
                     tally.failed += 1;
                     continue;
                 };
+                // The same instance already parsed: the same verdict.
+                const numbers_kept: std.json.ParseOptions = .{ .parse_numbers = false };
+                const standard = try std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), instance, numbers_kept);
+                inline for (.{ member(t.object, "data").?, standard }) |tree| {
+                    const again = try schema.validateValue(std.testing.io, scratch.allocator(), tree, .{});
+                    if (again != valid) {
+                        std.debug.print("{s} {s} \"{s}\" / \"{s}\" as {s}: {}\n", .{ @tagName(d), file.name, description, member(t.object, "description").?.string, @typeName(@TypeOf(tree)), again });
+                        tally.failed += 1;
+                    }
+                }
                 // The same instance as YAML and as TOML: the same verdict.
                 if (mode == .annotate) inline for (.{ strand.yaml, strand.toml }, .{ "yaml", "toml" }) |Format, name| {
                     const data = member(t.object, "data").?;

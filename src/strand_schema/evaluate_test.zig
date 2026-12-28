@@ -383,6 +383,10 @@ test "any schema and instance: streaming gives the verdict the specification's t
                     std.debug.print("schema {s}\ninstance {s}\n", .{ text, data.items });
                     return err;
                 };
+                // Parsed already, by strand or by the standard library, it is
+                // the same instance.
+                try expect.equal(got, try compiled.validateValue(testing.io, a, value, .{}));
+                try expect.equal(got, try compiled.validateValue(testing.io, a, try std.json.parseFromSliceLeaky(std.json.Value, a, data.items, .{}), .{}));
                 // Asked for its errors, it gives the same verdict, and an
                 // invalid one says why, each record's instance location a
                 // value in the instance and its keyword location one in the

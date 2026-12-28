@@ -32,6 +32,7 @@ test {
     _ = custom;
     _ = content;
     _ = output;
+    _ = @import("strand_schema/parsed.zig");
     _ = Program;
     _ = Schema;
     _ = @import("strand_schema/compile.zig");
@@ -48,4 +49,5 @@ test {
     _ = @import("strand_schema/entries_test.zig");
     _ = @import("strand_schema/content_test.zig");
     _ = @import("strand_schema/unknown_test.zig");
+    _ = @import("strand_schema/parsed_test.zig");
 }

@@ -206,8 +206,10 @@ itself is no schema unless `#` is among them, so one that only holds schemas is 
 `application/json` or ends in `+json`, and the document read is held to `contentSchema` by the
 evaluator that read the string, as an instance of its own. RFC 4648's encodings are read
 strictly: the alphabet, the padding, and no bits left over. An encoding or a media type not
-known here is an annotation still. The decoded bytes count as read, and what a document nests
-counts towards `Limits.depth` with what it is in, so content in content ends.
+known here is an annotation still, and so is a media type under such an encoding, whose text is
+not the document; RFC 2045's `7bit`, `8bit` and `binary` leave the text as it is. The decoded
+bytes count as read, and what a document nests counts towards `Limits.depth` with what it is in,
+so content in content ends.
 
 ## Unknown keywords
 

@@ -64,7 +64,8 @@ pub const Options = struct {
     /// every draft has them, or asserted: a string is decoded from one of RFC
     /// 4648's encodings, is JSON where the media type says so, and the document
     /// it holds is valid against `contentSchema`. An encoding or a media type
-    /// strand does not know stays an annotation.
+    /// strand does not know stays an annotation, and so does a media type under
+    /// such an encoding.
     content: enum { annotate, assert } = .annotate,
     /// A member of a schema that means nothing in its draft is an annotation,
     /// as every draft has it, and more often a misspelled keyword: `.report`
@@ -499,18 +500,20 @@ const Compiler = struct {
     }
 
     /// `contentEncoding`, `contentMediaType` and `contentSchema`, asserted
-    /// together by the first of them there.
+    /// together by the first of them there. Under an encoding not known here
+    /// the document cannot be read, and none is.
     fn contentKeywords(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value)) Error!void {
         var made: Program.Content = .{ .encoding = null, .media_type = null, .schema = null };
+        var readable = true;
         if (present.get(.content_encoding)) |v| {
             c.keyword = .content_encoding;
             const name = try string(v);
-            if (content.Encoding.fromName(name)) |of| made.encoding = .{ .of = of, .name = name };
+            if (content.Encoding.fromName(name)) |of| made.encoding = .{ .of = of, .name = name } else readable = content.isPlain(name);
         }
         if (present.get(.content_media_type)) |v| {
             c.keyword = .content_media_type;
             const name = try string(v);
-            if (content.isJson(name)) {
+            if (readable and content.isJson(name)) {
                 made.media_type = name;
                 c.keyword = .content_schema;
                 if (present.get(.content_schema)) |inner| made.schema = try c.schema(inner);

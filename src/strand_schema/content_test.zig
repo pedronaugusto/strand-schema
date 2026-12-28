@@ -49,6 +49,11 @@ test "annotations unless asked for, and where strand does not know the encoding 
     try testing.expect(try annotated.validate(testing.io, a, strand.json, "\"%\"", .{}));
     for ([_]struct { []const u8, []const u8, bool }{
         .{ "{\"contentEncoding\": \"quoted-printable\"}", "\"=\"", true },
+        // What the encoding holds is JSON, and not the text that holds it.
+        .{ "{\"contentEncoding\": \"quoted-printable\", \"contentMediaType\": \"application/json\", \"contentSchema\": false}", "\"=\"", true },
+        // RFC 2045 §6.2: these three leave the text as it is.
+        .{ "{\"contentEncoding\": \"8bit\", \"contentMediaType\": \"application/json\"}", "\"=\"", false },
+        .{ "{\"contentEncoding\": \"binary\", \"contentMediaType\": \"application/json\"}", "\"[]\"", true },
         .{ "{\"contentMediaType\": \"text/html\", \"contentSchema\": false}", "\"<\"", true },
         // §8.5: contentSchema is ignored without a contentMediaType.
         .{ "{\"contentSchema\": false}", "\"1\"", true },

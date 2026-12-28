@@ -3,9 +3,8 @@
 //! document by the evaluator.
 const std = @import("std");
 
-/// The encodings `contentEncoding` names that are decoded here; RFC 2045's
-/// `7bit`, `8bit` and `binary` leave a string as it is, and any other is an
-/// annotation, as they are.
+/// The encodings `contentEncoding` names that are decoded here. Any other is an
+/// annotation, and what is under it is not read unless it `isPlain`.
 pub const Encoding = enum {
     base64,
     base64url,
@@ -109,6 +108,13 @@ pub const Encoding = enum {
     }
 };
 
+/// Whether `contentEncoding` of that name leaves a string as it is: RFC 2045
+/// §6.2's `7bit`, `8bit` and `binary`, in either case.
+pub fn isPlain(name: []const u8) bool {
+    for ([_][]const u8{ "7bit", "8bit", "binary" }) |plain| if (std.ascii.eqlIgnoreCase(name, plain)) return true;
+    return false;
+}
+
 /// Whether a document of the media type `text` is JSON: `application/json`, or
 /// a type with the `+json` suffix (RFC 6839 §3.1), whatever its parameters.
 pub fn isJson(text: []const u8) bool {
@@ -158,6 +164,8 @@ test "a text not in its encoding: another alphabet's character, wrong padding, b
 test "encodings and JSON's media types by name" {
     try expect.equal(.base64, Encoding.fromName("BASE64").?);
     for ([_][]const u8{ "", "7bit", "binary", "quoted-printable", "base63" }) |name| try testing.expect(Encoding.fromName(name) == null);
+    for ([_][]const u8{ "7bit", "8BIT", "binary" }) |name| try testing.expect(isPlain(name));
+    for ([_][]const u8{ "", "base64", "quoted-printable", "gzip" }) |name| try testing.expect(!isPlain(name));
     for ([_][]const u8{ "application/json", "Application/JSON; charset=utf-8", "application/problem+json", "application/vnd.api+json ; a=b" }) |name| try testing.expect(isJson(name));
     for ([_][]const u8{ "", "json", "+json", "/json", "text/html", "application/jsonp", "application/json-seq", "text/html; a=application/json" }) |name| try testing.expect(!isJson(name));
 }

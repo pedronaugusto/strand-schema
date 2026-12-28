@@ -50,7 +50,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   documents with no document of its own.
 - `Schema.Options.content = .assert`: a string is decoded by its `contentEncoding` (RFC 4648's, read
   strictly), is a JSON document where its `contentMediaType` is JSON's, and that document is held to its
-  `contentSchema`. They stay annotations unless asked for.
+  `contentSchema`. They stay annotations unless asked for, and all three do under an encoding not known here.
 - `Schema.Options.unknown_keywords = .report`: `Schema.unknown` lists each member of a schema compiled that
   is no keyword of its draft, and each `format` with no recognizer, by location.
 - `Schema.validateValue`: a `strand.json.Value` or a `std.json.Value` already parsed, held to the schema by

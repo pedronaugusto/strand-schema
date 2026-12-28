@@ -12,8 +12,8 @@
 //! as deep. It is their slots, bounded by `Limits.frames`; per object a bit for
 //! each name its schemas mention; and, charged to `Limits.state`, two bits per
 //! member or item where `unevaluatedProperties` or `unevaluatedItems` needs
-//! them, a keyed hash per item for `uniqueItems`, and why each slot failed where
-//! the errors are asked for. Beside them are the search caches of the patterns
+//! them, a keyed hash per item for `uniqueItems`, and why each slot failed, and
+//! what it says of the value, where the errors and the annotations are asked for. Beside them are the search caches of the patterns
 //! run, within `Limits.patterns`. For `const`, `enum`, `uniqueItems` and the
 //! caller's own keywords a value is held whole, and nowhere else: strand reads it
 //! into the validation's scratch, where that and the text it decodes stay until

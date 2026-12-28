@@ -90,6 +90,9 @@ test "a keyword no draft has annotates, and so does one of the caller's; `$comme
     try expectSaid(.{ .own_keywords = &.{&own} }, text, "1", &.{ "/a~1b at : [1]", "/mine at : 2" });
     // OpenAPI 3.0's own, and an extension of it.
     try expectSaid(.{ .dialect = .openapi3_0 }, "{\"example\": 1, \"nullable\": true, \"x-order\": 2}", "1", &.{ "/example at : 1", "/x-order at : 2" });
+    // A `discriminator` with no `oneOf` or `anyOf` to choose from.
+    try expectSaid(.{ .dialect = .openapi3_0 }, "{\"discriminator\": {\"propertyName\": \"k\"}}", "1", &.{"/discriminator at : {\"propertyName\":\"k\"}"});
+    try expectSaid(.{ .dialect = .openapi3_0 }, "{\"discriminator\": {\"propertyName\": \"k\"}, \"anyOf\": [{}]}", "1", &.{});
     // Before 2019-09 `$ref` hides what is beside it.
     try expectSaid(.{ .dialect = .draft7 }, "{\"$ref\": \"#/definitions/d\", \"title\": \"hidden\", \"definitions\": {\"d\": {\"title\": \"D\"}}}", "1", &.{"/$ref/title at : \"D\""});
 }

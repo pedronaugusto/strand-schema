@@ -314,6 +314,8 @@ const Compiler = struct {
             const of = dialect.annotates(k) orelse continue;
             // Without a media type there is no document to hold to it.
             if (k == .content_schema and member(members, "contentMediaType") == null) continue;
+            // Beside either it chooses the branch, and asserts.
+            if (k == .discriminator and (member(members, "oneOf") != null or member(members, "anyOf") != null)) continue;
             try annotations.append(c.arena, .{ .keyword = k.name(), .value = &m.value, .of_strings = of == .strings });
         }
         try c.keywords(&present, scope, &ops);

@@ -395,7 +395,7 @@ fn vocabularyOf(d: Dialect, k: Keyword) Vocabulary {
 pub fn annotates(k: Keyword) ?enum { any, strings } {
     return switch (k) {
         .title, .description, .default, .deprecated, .read_only, .write_only, .examples => .any,
-        .format, .xml, .external_docs, .example => .any,
+        .format, .xml, .external_docs, .example, .discriminator => .any,
         .content_encoding, .content_media_type, .content_schema => .strings,
         else => null,
     };

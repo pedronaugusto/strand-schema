@@ -8,25 +8,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- `Schema.Record` has a new field with no default, `Schema.Record.cause`. Its
-  `Schema.Record.message` is that cause in a sentence with its values, made for each record, where
-  it was one fixed text a keyword.
+- `Schema.Record` has a new field with no default, `Schema.Record.cause`: a program that makes one gives
+  it. Its `Schema.Record.message` is that cause in a sentence with its values, made for each record, where
+  it was one fixed text a keyword: compare `cause`, and show `message`. It is `output.Record`, whose
+  `Schema.Record.entered` is new.
 - `Program.Instruction` has a new field with no default, `Program.Instruction.value`: the keyword's
-  value in the schema.
-- `Program.Op` has new tags, and a switch over every one names them too: `Program.Op.own_format`, a
+  value in the schema. A program that makes an instruction gives it.
+- `Program.Op` has new tags, and so has its tag type `std.meta.Tag(Program.Op)`: `Program.Op.own_format`, a
   format of the caller's; `Program.Op.written_type`, a `type` whose `integer` is a matter of spelling;
   `Program.Op.discriminated`, a `oneOf` or `anyOf` beside a `discriminator`; `Program.Op.content`, the
-  content keywords asserted; `Program.Op.own_keyword`, a keyword of the caller's.
-- `Program.Instruction.keyword` is `?dialect.Keyword`, null for a keyword of the caller's, and
-  `Program.Instruction.name` gives either's name.
-- `Dialect` has new members, `Dialect.draft4`, `Dialect.draft6` and `Dialect.openapi3_0`, and
-  `Dialect.uri` returns `?[]const u8`, null for the last. `$schema` naming draft-04 or draft-06 was
+  content keywords asserted; `Program.Op.own_keyword`, a keyword of the caller's. A switch over every tag
+  names them too.
+- `Program.Instruction.keyword` is `?dialect.Keyword`, null for a keyword of the caller's: write
+  `instruction.name()` (`Program.Instruction.name`) for either's name.
+- `dialect.Dialect`, also `Dialect` and `registry.Dialect`, has new members, `Dialect.draft4`,
+  `Dialect.draft6` and `Dialect.openapi3_0`: a switch over every one names them too. `Dialect.uri` returns
+  `?[]const u8`, null for the last: write `d.uri().?` for a draft. `$schema` naming draft-04 or draft-06 was
   `error.UnknownDialect`, and is read in that draft.
 - `dialect.Keyword` has OpenAPI 3.0's own: `dialect.Keyword.nullable`, `dialect.Keyword.discriminator`,
-  `dialect.Keyword.xml`, `dialect.Keyword.external_docs` and `dialect.Keyword.example`.
+  `dialect.Keyword.xml`, `dialect.Keyword.external_docs` and `dialect.Keyword.example`. A switch over every
+  one names them too.
 - `registry.Scope` has a new field with no default, `registry.Scope.document`: the root of the document a
-  schema is in.
-- The enum of `Program.Op.format` has a new member, `hostname_ascii`: `hostname` before draft-07.
+  schema is in. A program that makes a scope gives it.
+- The enum of `Program.Op.format` has a new member, `hostname_ascii`, which is `hostname` before draft-07: a
+  switch over every format names it too.
+- New fields, each with a default: `Program.entries`, `Program.unknown`, `Program.NodeInfo.annotations`,
+  `registry.Scope.own_vocabularies`, `registry.Registry.own_keywords` and `registry.Registry.documents`.
+  Nothing is to be written for them.
 
 ### Added
 

@@ -1,5 +1,5 @@
 {
-  "site": {"description": "JSON Schema validation for Zig: drafts 2020-12, 2019-09 and 07 over strand's documents, formats checked, errors with their instance and schema paths", "category": "data", "license": "MIT AND BSD-3-Clause"},
+  "site": {"description": "JSON Schema validation for Zig: drafts 2020-12, 2019-09, 07, 06 and 04 and OpenAPI 3.0's schemas over strand's documents, formats checked, errors with their instance and schema paths", "category": "data", "license": "MIT AND BSD-3-Clause"},
   "policy": "family",
   "test_dependencies": [
     "shakedown",
@@ -14,6 +14,56 @@
         "strand",
         "strand_schema"
       ]
+    },
+    "zig build docs -- causes": {
+      "source": "examples/validate.zig",
+      "region": "causes",
+      "imports": []
+    },
+    "zig build docs -- format": {
+      "source": "examples/validate.zig",
+      "region": "format",
+      "imports": []
+    },
+    "zig build docs -- keyword": {
+      "source": "examples/validate.zig",
+      "region": "keyword",
+      "imports": []
+    },
+    "zig build docs -- openapi": {
+      "source": "examples/validate.zig",
+      "region": "openapi",
+      "imports": []
+    },
+    "zig build docs -- entries": {
+      "source": "examples/validate.zig",
+      "region": "entries",
+      "imports": []
+    },
+    "zig build docs -- parsed": {
+      "source": "examples/validate.zig",
+      "region": "parsed",
+      "imports": []
+    },
+    "zig build docs -- content": {
+      "source": "examples/validate.zig",
+      "region": "content",
+      "imports": []
+    },
+    "zig build docs -- annotations": {
+      "source": "examples/validate.zig",
+      "region": "annotations",
+      "imports": []
+    },
+    "zig build docs -- bundle": {
+      "source": "examples/validate.zig",
+      "region": "bundle",
+      "imports": []
+    },
+    "zig build docs -- unknown": {
+      "source": "examples/validate.zig",
+      "region": "unknown",
+      "imports": []
     }
   },
   "shipped": {}

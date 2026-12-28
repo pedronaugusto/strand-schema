@@ -372,8 +372,9 @@ fn writeUri(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     const fragment = std.mem.findScalar(u8, text, '#') orelse text.len;
     for (text, 0..) |c, i| {
         const kept = std.ascii.isAlphanumeric(c) or std.mem.findScalar(u8, "-._~!$&'()*+,;=:@/?", c) != null;
-        // Before the fragment it is a URI already, or an IRI.
-        if (if (i <= fragment) c < 0x80 and c != '"' and c != '\\' else kept) try w.writeByte(c) else try w.print("%{X:0>2}", .{c});
+        // Before the fragment it is a URI already, or an IRI, or what a caller
+        // gave for one.
+        if (if (i <= fragment) std.ascii.isGraphical(c) and c != '"' and c != '\\' else kept) try w.writeByte(c) else try w.print("%{X:0>2}", .{c});
     }
 }
 
@@ -690,6 +691,21 @@ test "a cause reads as a sentence with its values" {
     try expectSentence("\"even\" refuses the value: 3 is odd", .{ .own_keyword = .{ .name = "even", .reason = "3 is odd" } });
     try expectSentence("the member \"pet\" names no schema: \"Cow\"", .{ .discriminator = .{ .property = "pet", .found = .{ .text = "Cow" } } });
     try expectSentence("the value is valid against more than one schema of oneOf, those at 0, 2", .{ .one_of = &.{ 0, 2 } });
+}
+
+test "an absolute location is written with what a URI may not have percent-encoded, on either side of its fragment" {
+    var buffer: [512]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    try write(&w, testing.allocator, .basic, .{ .valid = false, .errors = &.{.{
+        .instance_location = "",
+        .keyword_location = "/$ref/type",
+        .absolute_keyword_location = "file:///a b\n\"\\\x7f/\u{e9}#/$defs/^\u{e9}/type",
+        .cause = .false_schema,
+        .message = "m",
+    }} });
+    try testing.expectEqualStrings("{\"valid\":false,\"errors\":[{\"valid\":false,\"keywordLocation\":\"/$ref/type\"," ++
+        "\"absoluteKeywordLocation\":\"file:///a%20b%0A%22%5C%7F/%C3%A9#/$defs/%5E%C3%A9/type\"," ++
+        "\"instanceLocation\":\"\",\"error\":\"m\"}]}", w.buffered());
 }
 
 test "a sentence cuts a long text where a character ends, and a long list" {

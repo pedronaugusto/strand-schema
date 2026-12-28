@@ -19,7 +19,11 @@ pub const Kind = enum {
     duration,
     email,
     idn_email,
+    /// With IDNA2008's rules for a label with `--` in its third and fourth
+    /// places, as draft-07 and later have it.
     hostname,
+    /// RFC 1123's names alone: `hostname` before draft-07.
+    hostname_ascii,
     idn_hostname,
     ipv4,
     ipv6,
@@ -33,7 +37,8 @@ pub const Kind = enum {
     relative_json_pointer,
     regex,
 
-    /// The format a schema names, null for one strand does not know.
+    /// The format a schema names, null for one strand does not know;
+    /// `hostname` as the later drafts read it.
     pub fn fromName(name: []const u8) ?Kind {
         const names: std.StaticStringMap(Kind) = .initComptime(.{
             .{ "date-time", .date_time },       .{ "date", .date },
@@ -61,7 +66,8 @@ pub fn check(gpa: std.mem.Allocator, kind: Kind, s: []const u8) error{ OutOfMemo
         .duration => almanac.text.strict.isDuration(s),
         .email => net.isEmail(s, false),
         .idn_email => net.isEmail(s, true),
-        .hostname => net.isHostname(s),
+        .hostname => net.isHostname(s, .idna),
+        .hostname_ascii => net.isHostname(s, .ascii),
         .idn_hostname => net.isIdnHostname(s),
         .ipv4 => net.isIpv4(s),
         .ipv6 => net.isIpv6(s),

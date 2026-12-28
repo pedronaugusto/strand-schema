@@ -66,6 +66,8 @@ pub const Cause = union(enum) {
     any_of,
     /// The branches that are valid, by position: none, or more than one.
     one_of: []const u64,
+    /// The member a `discriminator` reads names no branch.
+    discriminator: Unnamed,
     /// The schema that must not be valid is.
     not,
     /// The items nothing evaluated and their schema refuses, by position, at
@@ -93,6 +95,16 @@ pub const Cause = union(enum) {
     /// How many items are valid against the schema of `contains`, and how
     /// many must be.
     pub const Contained = struct { min: u64, max: ?u64, found: u64 };
+
+    /// The member that should name an object's schema, and what is there.
+    pub const Unnamed = struct { property: []const u8, found: Tag };
+    pub const Tag = union(enum) {
+        missing,
+        /// A value that is no string.
+        other,
+        /// A string that names no branch.
+        text: []const u8,
+    };
 
     /// `member` is there and requires `missing`, which is not.
     pub const Dependent = struct { member: []const u8, missing: []const u8 };
@@ -173,6 +185,18 @@ pub const Cause = union(enum) {
             } else {
                 try w.writeAll("the value is valid against more than one schema of oneOf, those at ");
                 try list(w, u64, valid, position);
+            },
+            .discriminator => |d| {
+                try w.writeAll("the member ");
+                try quote(w, d.property);
+                switch (d.found) {
+                    .missing => try w.writeAll(", which names the object's schema, is missing"),
+                    .other => try w.writeAll(", which names the object's schema, is no string"),
+                    .text => |name| {
+                        try w.writeAll(" names no schema: ");
+                        try quote(w, name);
+                    },
+                }
             },
             .not => try w.writeAll("the value is valid against the schema of not"),
             .unevaluated_items => |items| {
@@ -266,6 +290,7 @@ test "a cause reads as a sentence with its values" {
     try expectSentence("the value is none of 1, \"a\", null, an array of 0", .{ .@"enum" = &.{ .{ .number = "1" }, .{ .string = "a" }, .null_value, .{ .array = &.{} } } });
     try expectSentence("the object lacks \"b\", which \"a\" requires", .{ .dependent_required = &.{.{ .member = "a", .missing = "b" }} });
     try expectSentence("3 items are valid against contains, where at least 1 and at most 2 must be", .{ .contains = .{ .min = 1, .max = 2, .found = 3 } });
+    try expectSentence("the member \"pet\" names no schema: \"Cow\"", .{ .discriminator = .{ .property = "pet", .found = .{ .text = "Cow" } } });
     try expectSentence("the value is valid against more than one schema of oneOf, those at 0, 2", .{ .one_of = &.{ 0, 2 } });
 }
 

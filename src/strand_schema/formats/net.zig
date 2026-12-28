@@ -9,8 +9,9 @@ const xenoglyph = @import("xenoglyph");
 
 /// RFC 1123's host name: labels of letters, digits and hyphens, 1 to 63
 /// bytes each, neither beginning nor ending with a hyphen, the name at most
-/// 253 bytes. A label beginning `xn--` must be a valid A-label (IDNA2008).
-pub fn isHostname(s: []const u8) bool {
+/// 253 bytes. By `.idna` a label beginning `xn--` must also be a valid A-label
+/// (IDNA2008), and no other has `--` where that does.
+pub fn isHostname(s: []const u8, labels_by: enum { idna, ascii }) bool {
     if (s.len == 0 or s.len > 253) return false;
     var labels = std.mem.splitScalar(u8, s, '.');
     while (labels.next()) |label| {
@@ -18,7 +19,7 @@ pub fn isHostname(s: []const u8) bool {
         if (label[0] == '-' or label[label.len - 1] == '-') return false;
         for (label) |c| if (!std.ascii.isAlphanumeric(c) and c != '-') return false;
         // `--` in the third and fourth places is reserved for A-labels.
-        if (label.len >= 4 and label[2] == '-' and label[3] == '-') {
+        if (labels_by == .idna and label.len >= 4 and label[2] == '-' and label[3] == '-') {
             if (!std.ascii.eqlIgnoreCase(label[0..2], "xn")) return false;
             const failures = xenoglyph.idna.check2008(label) catch return false;
             if (failures.any()) return false;
@@ -67,7 +68,7 @@ pub fn isIdnHostname(s: []const u8) bool {
         const ascii = for (label) |c| {
             if (c >= 0x80) break false;
         } else true;
-        if (ascii and !isHostname(label)) return false;
+        if (ascii and !isHostname(label, .idna)) return false;
     }
     return true;
 }
@@ -141,7 +142,7 @@ pub fn isEmail(s: []const u8, international: bool) bool {
         if (std.ascii.startsWithIgnoreCase(literal, "IPv6:")) return isIpv6(literal[5..]);
         return isIpv4(literal);
     }
-    return if (international) isIdnHostname(domain) else isHostname(domain);
+    return if (international) isIdnHostname(domain) else isHostname(domain, .idna);
 }
 
 /// `Dot-string` (atoms of atext joined by single dots) or `Quoted-string`.
@@ -174,8 +175,11 @@ fn isLocalPart(s: []const u8, international: bool) bool {
 const testing = std.testing;
 
 test "the network formats' grammars" {
-    for ([_][]const u8{ "example.com", "a", "a-b.c1", "xn--bcher-kva.example" }) |h| try testing.expect(isHostname(h));
-    for ([_][]const u8{ "", "-a", "a-", "a..b", "a_b", "ab--c", "xn--x.example" }) |h| try testing.expect(!isHostname(h));
+    for ([_][]const u8{ "example.com", "a", "a-b.c1", "xn--bcher-kva.example" }) |h| try testing.expect(isHostname(h, .idna));
+    for ([_][]const u8{ "", "-a", "a-", "a..b", "a_b", "ab--c", "xn--x.example" }) |h| try testing.expect(!isHostname(h, .idna));
+    // RFC 1123 has nothing to say of `--`.
+    for ([_][]const u8{ "ab--c", "xn--x.example" }) |h| try testing.expect(isHostname(h, .ascii));
+    for ([_][]const u8{ "-a", "a..b", "a_b" }) |h| try testing.expect(!isHostname(h, .ascii));
     for ([_][]const u8{ "0.0.0.0", "255.255.255.255", "192.168.0.1" }) |a| try testing.expect(isIpv4(a));
     for ([_][]const u8{ "256.0.0.0", "01.2.3.4", "1.2.3", "1.2.3.4.5", "1.2.3.a", "" }) |a| try testing.expect(!isIpv4(a));
     for ([_][]const u8{ "::", "::1", "1::", "1:2:3:4:5:6:7:8", "fe80::1:2", "::ffff:192.168.0.1", "1:2:3:4:5:6:1.2.3.4" }) |a| try testing.expect(isIpv6(a));

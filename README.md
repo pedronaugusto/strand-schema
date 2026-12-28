@@ -4,8 +4,9 @@ JSON Schema validation for JSON, YAML, TOML and the other structured formats
 [strand](https://github.com/pedronaugusto/strand) reads.
 
 `strand_schema` validates JSON, JSONC, JSON5, ZON, YAML, TOML, XML, CBOR and MessagePack against
-a JSON Schema: draft 2020-12 with every vocabulary, and 2019-09 and draft-07 by `$schema`. A
-schema is read from any of these formats too. It reads through strand's core, and through
+a JSON Schema: draft 2020-12 with every vocabulary, 2019-09, 07, 06 and 04 by `$schema` or
+`Options.dialect`, and OpenAPI 3.0's schema object, `nullable` and `discriminator` with it, by
+`Options.dialect`. A schema is read from any of these formats too. It reads through strand's core, and through
 uplink's codecs for URIs, spectra for ECMAScript patterns and almanac for RFC 3339 dates and
 times. `Schema.compile` reads a schema once into a program; `Schema.validate` streams an
 instance through it with no tree in memory, every branch of `anyOf`, `oneOf` and their kin read
@@ -102,6 +103,28 @@ var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"format\"
 defer schema.deinit();
 std.debug.assert(try schema.validate(io, scratch, strand.json, "\"CT1ABC\"", .{}));
 std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"nobody\"", .{}));
+```
+<!-- END GENERATED -->
+
+OpenAPI 3.0's schemas name no draft, so `.dialect` chooses it. A `discriminator` chooses the branch
+of a `oneOf` or an `anyOf`, and a failure is that branch's own.
+
+<!-- BEGIN GENERATED zig build docs -- openapi -->
+```zig
+var schema = try strand_schema.Schema.compile(gpa, io, strand.json,
+    \\{"oneOf": [{"$ref": "#/components/schemas/Cat"}, {"$ref": "#/components/schemas/Dog"}],
+    \\ "discriminator": {"propertyName": "kind", "mapping": {"hound": "Dog"}},
+    \\ "components": {"schemas": {
+    \\   "Cat": {"type": "object", "properties": {"lives": {"type": "integer", "nullable": true}}},
+    \\   "Dog": {"type": "object", "required": ["barks"]}}}}
+, .{ .dialect = .openapi3_0 });
+defer schema.deinit();
+std.debug.assert(try schema.validate(io, scratch, strand.json, "{\"kind\": \"Cat\", \"lives\": null}", .{}));
+
+var errors: []const strand_schema.Schema.Record = &.{};
+std.debug.assert(!try schema.validate(io, scratch, strand.json, "{\"kind\": \"hound\"}", .{ .errors = &errors }));
+std.debug.assert(errors.len == 1);
+std.debug.assert(std.mem.eql(u8, errors[0].cause.required[0], "barks"));
 ```
 <!-- END GENERATED -->
 

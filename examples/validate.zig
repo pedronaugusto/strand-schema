@@ -46,6 +46,7 @@ pub fn main(init: std.process.Init) !void {
 
     try causes(io, scratch.allocator(), &schema);
     try ownFormat(gpa, io, scratch.allocator());
+    try openapi(gpa, io, scratch.allocator());
 }
 
 /// What a program does with a failure's values: here, a line for each a
@@ -86,4 +87,26 @@ fn ownFormat(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !vo
     std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"nobody\"", .{}));
 
     // --- README:format ---
+}
+
+/// A schema of an OpenAPI 3.0 document.
+fn openapi(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void {
+    // --- README:openapi ---
+
+    var schema = try strand_schema.Schema.compile(gpa, io, strand.json,
+        \\{"oneOf": [{"$ref": "#/components/schemas/Cat"}, {"$ref": "#/components/schemas/Dog"}],
+        \\ "discriminator": {"propertyName": "kind", "mapping": {"hound": "Dog"}},
+        \\ "components": {"schemas": {
+        \\   "Cat": {"type": "object", "properties": {"lives": {"type": "integer", "nullable": true}}},
+        \\   "Dog": {"type": "object", "required": ["barks"]}}}}
+    , .{ .dialect = .openapi3_0 });
+    defer schema.deinit();
+    std.debug.assert(try schema.validate(io, scratch, strand.json, "{\"kind\": \"Cat\", \"lives\": null}", .{}));
+
+    var errors: []const strand_schema.Schema.Record = &.{};
+    std.debug.assert(!try schema.validate(io, scratch, strand.json, "{\"kind\": \"hound\"}", .{ .errors = &errors }));
+    std.debug.assert(errors.len == 1);
+    std.debug.assert(std.mem.eql(u8, errors[0].cause.required[0], "barks"));
+
+    // --- README:openapi ---
 }

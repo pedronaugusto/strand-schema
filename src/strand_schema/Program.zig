@@ -79,7 +79,7 @@ pub const Instruction = struct {
 };
 
 /// JSON's types as `type` names them; `integer` is a number with no
-/// fractional part.
+/// fractional part, or in draft 04 and OpenAPI 3.0 one written with none.
 pub const Type = enum { null, boolean, object, array, number, string, integer };
 pub const Types = std.EnumSet(Type);
 
@@ -89,8 +89,22 @@ pub const Property = struct { name: []const u8, node: Node };
 pub const PatternProperty = struct { source: []const u8, pattern: *const spectra.Regex, node: Node };
 pub const Dependency = struct { name: []const u8, required: []const []const u8 };
 
+/// `oneOf` or `anyOf` beside OpenAPI's `discriminator`: an object is what the
+/// branch that `property`'s value names makes of it, and any other value what
+/// the branches together do.
+pub const Discriminated = struct {
+    of: enum { any, one },
+    nodes: []const Node,
+    property: []const u8,
+    /// Each value that names a branch, and the branch's position.
+    choices: std.StringHashMapUnmanaged(u32),
+};
+
 pub const Op = union(enum) {
     type: Types,
+    /// `type` where `integer` is a number written with no fraction and no
+    /// exponent, whatever its value (draft 04, OpenAPI 3.0).
+    written_type: Types,
     /// The canonical encoding the value must have.
     @"const": []const u8,
     /// The canonical encodings, one of which the value must have.
@@ -148,6 +162,7 @@ pub const Op = union(enum) {
     all_of: []const Node,
     any_of: []const Node,
     one_of: []const Node,
+    discriminated: Discriminated,
     not: Node,
     /// `if`, and `then` or `else` by its outcome; `if` alone is still
     /// evaluated for what it annotates.
@@ -169,7 +184,7 @@ pub const Op = union(enum) {
     /// what depends on what its siblings evaluated.
     pub fn cost(op: Op) u8 {
         return switch (op) {
-            .type => 0,
+            .type, .written_type => 0,
             .minimum, .exclusive_minimum, .maximum, .exclusive_maximum, .min_length, .max_length => 1,
             .min_items, .max_items, .min_properties, .max_properties, .required, .dependent_required => 1,
             .@"const", .@"enum", .multiple_of => 2,
@@ -177,7 +192,7 @@ pub const Op = union(enum) {
             .unique_items => 4,
             .prefix_items, .items, .contains, .properties, .pattern_properties, .unchecked_members, .additional_properties, .property_names => 5,
             .ref, .dynamic_ref, .recursive_ref => 6,
-            .all_of, .any_of, .one_of, .not, .conditional, .dependent_schemas => 7,
+            .all_of, .any_of, .one_of, .discriminated, .not, .conditional, .dependent_schemas => 7,
             .unevaluated_items, .unevaluated_properties => 9,
         };
     }
@@ -190,6 +205,7 @@ pub const Op = union(enum) {
             .dynamic_ref => |d| try out.append(gpa, d.node),
             .recursive_ref => |r| try out.append(gpa, r.node),
             .all_of, .any_of, .one_of => |nodes| try out.appendSlice(gpa, nodes),
+            .discriminated => |d| try out.appendSlice(gpa, d.nodes),
             .not => |n| try out.append(gpa, n),
             .conditional => |c| {
                 try out.append(gpa, c.@"if");

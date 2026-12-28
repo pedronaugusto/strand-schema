@@ -25,6 +25,8 @@ const schemas = [_][]const u8{
     "{\"patternProperties\": {\"^x-\": {\"format\": \"ipv6\"}}, \"propertyNames\": {\"maxLength\": 4}, \"dependentRequired\": {\"a\": [\"b\"]}}",
     "{\"$schema\": \"http://json-schema.org/draft-07/schema#\", \"items\": [true, {\"type\": \"null\"}], \"additionalItems\": false, \"dependencies\": {\"a\": [\"b\"]}}",
     "{\"$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$recursiveAnchor\": true, \"properties\": {\"r\": {\"$recursiveRef\": \"#\"}}}",
+    "{\"$schema\": \"http://json-schema.org/draft-04/schema#\", \"id\": \"http://e.com/4\", \"type\": \"integer\", \"minimum\": 1, \"exclusiveMinimum\": true}",
+    "{\"oneOf\": [{\"$ref\": \"#/components/schemas/A\"}, {\"nullable\": true, \"type\": \"string\"}], \"discriminator\": {\"propertyName\": \"c\", \"mapping\": {\"d\": \"A\"}}, \"components\": {\"schemas\": {\"A\": {\"required\": [\"a\"]}}}}",
     "true",
 };
 

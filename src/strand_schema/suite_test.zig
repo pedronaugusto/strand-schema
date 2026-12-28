@@ -1,5 +1,5 @@
-//! The JSON-Schema-Test-Suite's validation tests for draft-07, 2019-09 and
-//! 2020-12: every case whose `compatibility` admits the draft, its schema
+//! The JSON-Schema-Test-Suite's validation tests for draft-04, 06, 07, 2019-09
+//! and 2020-12: every case whose `compatibility` admits the draft, its schema
 //! compiled in that draft with its `externalSchemas` served by a loader, and
 //! each instance's verdict checked; once with formats annotated (cases
 //! tagged `format-assertion` aside) and once with them asserted (the cases
@@ -25,9 +25,12 @@ const Member = strand.core.Pair([]const u8, Value);
 /// The release number the suite's `compatibility` gives each draft.
 fn release(d: Dialect) u32 {
     return switch (d) {
+        .draft4 => 4,
+        .draft6 => 6,
         .draft7 => 7,
         .draft2019_09 => 2019,
         .draft2020_12 => 2020,
+        .openapi3_0 => 0, // it has none of its cases
     };
 }
 
@@ -348,12 +351,12 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
     }
 }
 
-test "the JSON-Schema-Test-Suite, draft-07, 2019-09 and 2020-12" {
+test "the JSON-Schema-Test-Suite, draft-04, 06, 07, 2019-09 and 2020-12" {
     // The build fetches the suite unless it runs without its lazy
     // dependencies.
     const files = suite.files orelse return error.SkipZigTest;
     var failed: usize = 0;
-    for ([_]Dialect{ .draft7, .draft2019_09, .draft2020_12 }) |d| for ([_]Mode{ .annotate, .assert }) |mode| {
+    for ([_]Dialect{ .draft4, .draft6, .draft7, .draft2019_09, .draft2020_12 }) |d| for ([_]Mode{ .annotate, .assert }) |mode| {
         var tally: Tally = .{};
         try runDraft(d, mode, files, &tally);
         std.debug.print("{s} formats {s}: {d} passed, {d} refused as named, {d} skipped as named, {d} failed; {d} as YAML, {d} as TOML\n", .{ @tagName(d), @tagName(mode), tally.passed, tally.refused, tally.skipped, tally.failed, tally.yaml, tally.toml });

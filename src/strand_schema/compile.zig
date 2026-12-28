@@ -30,7 +30,8 @@ const Registry = registry.Registry;
 const Scope = registry.Scope;
 
 pub const Options = struct {
-    /// The draft of a document with no `$schema`: 2020-12 when null.
+    /// The draft of a document with no `$schema`: 2020-12 when null. OpenAPI
+    /// 3.0's schemas name none, so only this chooses it.
     dialect: ?Dialect = null,
     /// Where remote documents come from; null refuses a reference to one.
     loader: ?*Loader = null,
@@ -161,6 +162,8 @@ const Compiler = struct {
     /// What is being compiled, for a diagnostic.
     at: ?*const Value = null,
     keyword: ?Keyword = null,
+    /// What its draft says of it.
+    rules: dialect.Rules = .{},
     /// The node a cycle or a chain was found at.
     culprit: ?Node = null,
     /// Bytes the program holds past the documents' own: the digits its
@@ -169,7 +172,7 @@ const Compiler = struct {
 
     fn run(c: *Compiler, root: *const Value, options: Options) Error!Program {
         const start = try c.registry.add(options.retrieval, root, options.dialect orelse .draft2020_12);
-        const first = try c.nodeFor(start.value);
+        const first = try c.applied(start);
         try c.drain();
         // The schemas a dynamic search may land on, each compiled.
         while (true) {
@@ -232,8 +235,8 @@ const Compiler = struct {
             else => return error.Invalid,
         };
         var present: std.EnumArray(Keyword, ?*const Value) = .initFill(null);
-        // draft-07's `$ref` hides every sibling.
-        const hiding = scope.dialect == .draft7 and member(members, "$ref") != null;
+        c.rules = dialect.rules(scope.dialect);
+        const hiding = c.rules.ref_alone and member(members, "$ref") != null;
         for (members) |*m| {
             const k, const vocabulary = dialect.keyword(scope.dialect, m.key) orelse continue;
             if (hiding and k != .ref) continue;
@@ -296,7 +299,6 @@ const Compiler = struct {
     /// The instructions of a schema's keywords, `present` holding each one's
     /// value.
     fn keywords(c: *Compiler, present: *std.EnumArray(Keyword, ?*const Value), scope: Scope, ops: *std.ArrayList(Program.Instruction)) Error!void {
-        const d = scope.dialect;
         // `patternProperties`' entries, read once for it and for
         // `additionalProperties`.
         var patterned: Patterned = .{ .entries = &.{} };
@@ -310,7 +312,7 @@ const Compiler = struct {
             const k = entry.key;
             c.keyword = k;
             switch (k) {
-                .type => try c.emit(ops, k, v, .{ .type = try types(v) }),
+                .type => try c.typeKeyword(ops, v, present.get(.nullable)),
                 .@"const" => try c.emit(ops, k, v, .{ .@"const" = try c.encoding(v) }),
                 .@"enum" => {
                     const items = try array(v);
@@ -318,10 +320,9 @@ const Compiler = struct {
                     for (items, out) |*item, *o| o.* = try c.encoding(item);
                     try c.emit(ops, k, v, .{ .@"enum" = out });
                 },
-                .minimum => try c.emit(ops, k, v, .{ .minimum = try c.decimal(v) }),
-                .exclusive_minimum => try c.emit(ops, k, v, .{ .exclusive_minimum = try c.decimal(v) }),
-                .maximum => try c.emit(ops, k, v, .{ .maximum = try c.decimal(v) }),
-                .exclusive_maximum => try c.emit(ops, k, v, .{ .exclusive_maximum = try c.decimal(v) }),
+                .minimum => try c.limit(ops, k, v, present.get(.exclusive_minimum)),
+                .maximum => try c.limit(ops, k, v, present.get(.exclusive_maximum)),
+                .exclusive_minimum, .exclusive_maximum => try c.exclusiveLimit(ops, k, v),
                 .multiple_of => {
                     const divisor = try c.decimal(v);
                     if (divisor.isZero() or divisor.negative) return error.Invalid;
@@ -356,8 +357,7 @@ const Compiler = struct {
                 .dependent_schemas => try c.emit(ops, k, v, .{ .dependent_schemas = try c.propertyList(v) }),
                 .dependencies => try c.dependencies(ops, v),
                 .all_of => try c.emit(ops, k, v, .{ .all_of = try c.schemaList(v) }),
-                .any_of => try c.emit(ops, k, v, .{ .any_of = try c.schemaList(v) }),
-                .one_of => try c.emit(ops, k, v, .{ .one_of = try c.schemaList(v) }),
+                .any_of, .one_of => try c.branches(ops, k, v, present.get(.discriminator), scope),
                 .not => try c.emit(ops, k, v, .{ .not = try c.schema(v) }),
                 .@"if" => {
                     const then = if (present.get(.then)) |t| try c.schema(t) else null;
@@ -367,10 +367,10 @@ const Compiler = struct {
                 // Read with `if`; alone, they do nothing.
                 .then, .@"else" => {},
                 .prefix_items => try c.emit(ops, k, v, .{ .prefix_items = try c.schemaList(v) }),
-                .items => try c.itemsKeyword(ops, d, present, v),
+                .items => try c.itemsKeyword(ops, present, v),
                 // Only after an array `items`; otherwise it does nothing.
                 .additional_items => if (present.get(.items)) |items| if (items.* == .array) {
-                    try c.emit(ops, k, v, .{ .items = .{ .from = items.array.len, .node = try c.schema(v) } });
+                    try c.emit(ops, k, v, .{ .items = .{ .from = items.array.len, .node = try c.schemaOrBoolean(v) } });
                 },
                 .contains => {
                     var min: u64 = 1;
@@ -378,7 +378,7 @@ const Compiler = struct {
                     if (present.get(.min_contains)) |m| min = try c.count(m);
                     if (present.get(.max_contains)) |m| max = try c.count(m);
                     c.keyword = k;
-                    try c.emit(ops, k, v, .{ .contains = .{ .node = try c.schema(v), .min = min, .max = max, .evaluates = d == .draft2020_12 } });
+                    try c.emit(ops, k, v, .{ .contains = .{ .node = try c.schema(v), .min = min, .max = max, .evaluates = c.rules.contains_evaluates } });
                 },
                 // Read with `contains`; alone, they do nothing.
                 .min_contains, .max_contains => _ = try c.count(v),
@@ -387,13 +387,89 @@ const Compiler = struct {
                 .recursive_ref => try c.recursiveRef(ops, v, scope),
                 .unevaluated_items => try c.emit(ops, k, v, .{ .unevaluated_items = try c.schema(v) }),
                 .unevaluated_properties => try c.emit(ops, k, v, .{ .unevaluated_properties = try c.schema(v) }),
+                // Read with `type`, and with `oneOf` and `anyOf`.
+                .nullable => _ = try boolean(v),
+                .discriminator => _ = try discriminating(v),
                 // Read by the registry, or annotations.
                 .id, .schema, .anchor, .dynamic_anchor, .recursive_anchor, .vocabulary, .comment, .defs, .definitions => {},
                 .title, .description, .default, .deprecated, .read_only, .write_only, .examples => {},
+                .xml, .external_docs, .example => {},
                 .content_encoding, .content_media_type, .content_schema => {},
             }
         }
         c.keyword = null;
+    }
+
+    /// `type`, with the `null` a `nullable` beside it adds.
+    fn typeKeyword(c: *Compiler, ops: *std.ArrayList(Program.Instruction), v: *const Value, nullable: ?*const Value) Error!void {
+        if (v.* == .array and !c.rules.type_lists) return error.Invalid;
+        var set = try types(v);
+        if (c.rules.nullable) {
+            // It is said by `nullable` alone.
+            if (set.contains(.null)) return error.Invalid;
+            if (nullable) |on| if (try boolean(on)) set.insert(.null);
+        }
+        const written = c.rules.integers_by_spelling and set.contains(.integer) and !set.contains(.number);
+        try c.emit(ops, .type, v, if (written) .{ .written_type = set } else .{ .type = set });
+    }
+
+    /// `minimum` or `maximum`, past which `exclusive`, the flag beside it in
+    /// the drafts where that is one, does not let the limit itself be.
+    fn limit(c: *Compiler, ops: *std.ArrayList(Program.Instruction), k: Keyword, v: *const Value, exclusive: ?*const Value) Error!void {
+        const n = try c.decimal(v);
+        const flagged = if (exclusive) |flag| c.rules.exclusive_flags and try boolean(flag) else false;
+        try c.emit(ops, k, v, switch (k) {
+            .minimum => if (flagged) .{ .exclusive_minimum = n } else .{ .minimum = n },
+            .maximum => if (flagged) .{ .exclusive_maximum = n } else .{ .maximum = n },
+            else => aegis.assert.never("no other keyword is a limit with a flag beside it"),
+        });
+    }
+
+    /// `exclusiveMinimum` or `exclusiveMaximum`: a limit, or a flag read with
+    /// the one beside it, which alone does nothing.
+    fn exclusiveLimit(c: *Compiler, ops: *std.ArrayList(Program.Instruction), k: Keyword, v: *const Value) Error!void {
+        if (c.rules.exclusive_flags) {
+            _ = try boolean(v);
+            return;
+        }
+        const n = try c.decimal(v);
+        try c.emit(ops, k, v, if (k == .exclusive_minimum) .{ .exclusive_minimum = n } else .{ .exclusive_maximum = n });
+    }
+
+    /// `anyOf` or `oneOf`, whose branch a `discriminator` beside it chooses.
+    fn branches(c: *Compiler, ops: *std.ArrayList(Program.Instruction), k: Keyword, v: *const Value, discriminator: ?*const Value, scope: Scope) Error!void {
+        const nodes = try c.schemaList(v);
+        const chooser = discriminator orelse return c.emit(ops, k, v, if (k == .any_of) .{ .any_of = nodes } else .{ .one_of = nodes });
+        c.keyword = .discriminator;
+        const property, const mapping = try discriminating(chooser);
+        // What each branch refers to, and the name it has there. An inline
+        // schema has no name (OpenAPI 3.0.3, Discriminator Object).
+        const items = try array(v);
+        const targets = try c.arena.alloc(Node, nodes.len);
+        const names = try c.arena.alloc(?[]const u8, nodes.len);
+        for (items, nodes, targets, names) |*item, n, *target, *name| {
+            const text = if (member(try object(item), "$ref")) |r| try string(r) else null;
+            target.* = if (text) |t| try c.reference(scope, t) else n;
+            name.* = if (text) |t| componentName(t) else null;
+        }
+        var choices: std.StringHashMapUnmanaged(u32) = .empty;
+        for (mapping) |*entry| {
+            const text = try string(&entry.value);
+            // A component's name, or a reference.
+            const at = for (names, 0..) |name, i| {
+                if (name) |own| if (std.mem.eql(u8, own, text)) break i;
+            } else at: {
+                const target = try c.reference(scope, text);
+                break :at std.mem.findScalar(Node, targets, target) orelse return error.Invalid;
+            };
+            try choices.put(c.arena, entry.key, @intCast(at));
+        }
+        // A name holds beside the mapping, unless a key of it is that name.
+        for (names, 0..) |name, i| if (name) |own| {
+            const entry = try choices.getOrPut(c.arena, own);
+            if (!entry.found_existing) entry.value_ptr.* = @intCast(i);
+        };
+        try c.emit(ops, k, v, .{ .discriminated = .{ .of = if (k == .any_of) .any else .one, .nodes = nodes, .property = property, .choices = choices } });
     }
 
     /// `format`: the caller's own of that name, else the built-in one where
@@ -405,7 +481,8 @@ const Compiler = struct {
         }
         const asserted = c.options.formats == .assert or scope.vocabularies.contains(.format_assertion);
         if (!asserted) return;
-        if (formats.Kind.fromName(name)) |kind| try c.emit(ops, .format, v, .{ .format = kind });
+        const kind = formats.Kind.fromName(name) orelse return;
+        try c.emit(ops, .format, v, .{ .format = if (kind == .hostname and !c.rules.hostname_a_labels) .hostname_ascii else kind });
     }
 
     /// `additionalProperties`: its schema over the members neither
@@ -421,19 +498,20 @@ const Compiler = struct {
         const regexes = try c.arena.alloc(*const spectra.Regex, list.len);
         for (list, regexes) |pp, *re| re.* = pp.pattern;
         c.keyword = k;
-        try c.emit(ops, k, v, .{ .additional_properties = .{ .node = try c.schema(v), .patterns = regexes } });
+        try c.emit(ops, k, v, .{ .additional_properties = .{ .node = try c.schemaOrBoolean(v), .patterns = regexes } });
     }
 
-    /// `items`: from past `prefixItems` in 2020-12; a list or one schema in
-    /// the drafts before it.
-    fn itemsKeyword(c: *Compiler, ops: *std.ArrayList(Program.Instruction), d: Dialect, present: *std.EnumArray(Keyword, ?*const Value), v: *const Value) Error!void {
+    /// `items`: past `prefixItems`, or a list or one schema, as its draft has
+    /// it.
+    fn itemsKeyword(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value), v: *const Value) Error!void {
         const k: Keyword = .items;
-        switch (d) {
-            .draft2020_12 => {
+        switch (c.rules.items) {
+            .past_prefix => {
                 const from: u64 = if (present.get(.prefix_items)) |p| (try array(p)).len else 0;
                 try c.emit(ops, k, v, .{ .items = .{ .from = from, .node = try c.schema(v) } });
             },
-            .draft7, .draft2019_09 => if (v.* == .array) {
+            .every => try c.emit(ops, k, v, .{ .items = .{ .from = 0, .node = try c.schema(v) } }),
+            .every_or_list => if (v.* == .array) {
                 try c.emit(ops, k, v, .{ .prefix_items = try c.schemaList(v) });
             } else {
                 try c.emit(ops, k, v, .{ .items = .{ .from = 0, .node = try c.schema(v) } });
@@ -460,7 +538,7 @@ const Compiler = struct {
         try c.emit(ops, .recursive_ref, v, .{ .recursive_ref = .{ .node = target, .anchored = anchored } });
     }
 
-    /// draft-07's `dependencies`: names required, or a schema applied, when
+    /// `dependencies`, before 2019-09: names required, or a schema applied, when
     /// a member is present.
     fn dependencies(c: *Compiler, ops: *std.ArrayList(Program.Instruction), v: *const Value) Error!void {
         const entries = try object(v);
@@ -476,11 +554,27 @@ const Compiler = struct {
 
     /// A subschema in a keyword's value.
     fn schema(c: *Compiler, v: *const Value) Error!Node {
+        if (v.* == .boolean and !c.rules.boolean_schemas) return error.Invalid;
+        return c.schemaOrBoolean(v);
+    }
+
+    /// The same where every draft allows `true` and `false`.
+    fn schemaOrBoolean(c: *Compiler, v: *const Value) Error!Node {
         switch (v.*) {
             .object, .boolean => {},
             else => return error.Invalid,
         }
         return c.nodeFor(v);
+    }
+
+    /// The node of a schema the registry found, one its own draft allows.
+    fn applied(c: *Compiler, target: registry.Target) Error!Node {
+        switch (target.value.*) {
+            .object => {},
+            .boolean => if (!dialect.rules(target.scope.dialect).boolean_schemas) return error.Invalid,
+            else => return error.Invalid,
+        }
+        return c.nodeFor(target.value);
     }
 
     fn schemaList(c: *Compiler, v: *const Value) Error![]const Node {
@@ -557,12 +651,7 @@ const Compiler = struct {
 
     /// The node a reference names, resolved against `scope`'s base.
     fn reference(c: *Compiler, scope: Scope, text: []const u8) Error!Node {
-        const target = try c.registry.lookup(scope.base, text, scope.dialect);
-        switch (target.value.*) {
-            .object, .boolean => {},
-            else => return error.Invalid,
-        }
-        return c.nodeFor(target.value);
+        return c.applied(try c.registry.lookup(scope.base, text, scope.dialect));
     }
 
     /// Compiles every schema a dynamic search could land on: each dynamic
@@ -594,11 +683,11 @@ const Compiler = struct {
         const total = roots + 1;
         const edges = try c.arena.alloc(std.ArrayList(u32), total);
         @memset(edges, .empty);
-        var applied: std.ArrayList(Node) = .empty;
+        var in_place: std.ArrayList(Node) = .empty;
         for (c.nodes.items, edges[0..nodes]) |info, *out| for (c.instructions.items[info.first..][0..info.count]) |ins| {
-            applied.clearRetainingCapacity();
-            try ins.op.inPlace(&applied, c.arena);
-            for (applied.items) |n| try out.append(c.arena, n.raw());
+            in_place.clearRetainingCapacity();
+            try ins.op.inPlace(&in_place, c.arena);
+            for (in_place.items) |n| try out.append(c.arena, n.raw());
             switch (ins.op) {
                 .dynamic_ref => |dr| if (dr.anchor) |name| try out.append(c.arena, @intCast(nodes + c.dynamic_names.getIndex(name).?)), // `dynamicRef` put it there
                 .recursive_ref => |rr| if (rr.anchored) try out.append(c.arena, @intCast(roots)),
@@ -719,6 +808,24 @@ const Compiler = struct {
 fn member(members: []const Member, name: []const u8) ?*const Value {
     for (members) |*m| if (std.mem.eql(u8, m.key, name)) return &m.value;
     return null;
+}
+
+/// A `discriminator`'s `propertyName`, and its `mapping`'s entries.
+fn discriminating(v: *const Value) Error!struct { []const u8, []const Member } {
+    const members = try object(v);
+    const property = try string(member(members, "propertyName") orelse return error.Invalid);
+    return .{ property, if (member(members, "mapping")) |m| try object(m) else &.{} };
+}
+
+/// The name `reference` calls a schema of an OpenAPI document by, null where
+/// it is to anywhere else. A component's name is made of `[a-zA-Z0-9._-]`
+/// (OpenAPI 3.0.3, Components Object), so none is escaped.
+fn componentName(reference: []const u8) ?[]const u8 {
+    const place = "#/components/schemas/";
+    const at = std.mem.findScalar(u8, reference, '#') orelse return null;
+    if (!std.mem.startsWith(u8, reference[at..], place)) return null;
+    const name = reference[at + place.len ..];
+    return if (name.len > 0 and std.mem.findAny(u8, name, "/~%") == null) name else null;
 }
 
 fn types(v: *const Value) Error!Program.Types {
@@ -925,8 +1032,8 @@ test "every embedded meta-schema compiles, each in its own draft" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const a = state.allocator();
-    for ([_]Dialect{ .draft7, .draft2019_09, .draft2020_12 }) |d| {
-        const text = try a.print("{{\"$ref\": \"{s}\"}}", .{d.uri()});
+    for (std.enums.values(Dialect)) |d| {
+        const text = try a.print("{{\"$ref\": \"{s}\"}}", .{d.uri() orelse continue});
         const p = try compiled(a, text, .{});
         try testing.expect(p.nodes.len > 20);
     }
@@ -972,7 +1079,7 @@ test "vocabularies: a custom meta-schema's $vocabulary decides which keywords ar
     const optional = try compiled(a, "{\"$schema\": \"http://localhost:1234/custom-optional.json\", \"minimum\": 1, \"items\": false}", .{ .loader = &table.loader });
     try expect.equalSlices(Keyword, &.{.minimum}, try keywordsOf(a, &optional, optional.root));
     try expect.failure(error.UnknownDialect, compiled(a, "{\"$schema\": \"http://localhost:1234/none.json\"}", .{ .loader = &table.loader }));
-    try expect.failure(error.UnknownDialect, compiled(a, "{\"$schema\": \"http://json-schema.org/draft-04/schema#\"}", .{}));
+    try expect.failure(error.UnknownDialect, compiled(a, "{\"$schema\": \"http://json-schema.org/draft-03/schema#\"}", .{}));
 }
 
 test "a diagnostic names the keyword where compiling stopped" {

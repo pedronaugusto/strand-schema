@@ -13,8 +13,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it was one fixed text a keyword.
 - `Program.Instruction` has a new field with no default, `Program.Instruction.value`: the keyword's
   value in the schema.
-- `Program.Op` has a new tag, `own_format`: a format of the caller's. A switch over every tag names it
-  too.
+- `Program.Op` has new tags, and a switch over every one names them too: `Program.Op.own_format`, a
+  format of the caller's; `Program.Op.written_type`, a `type` whose `integer` is a matter of spelling;
+  `Program.Op.discriminated`, a `oneOf` or `anyOf` beside a `discriminator`.
+- `Dialect` has new members, `Dialect.draft4`, `Dialect.draft6` and `Dialect.openapi3_0`, and
+  `Dialect.uri` returns `?[]const u8`, null for the last. `$schema` naming draft-04 or draft-06 was
+  `error.UnknownDialect`, and is read in that draft.
+- `dialect.Keyword` has OpenAPI 3.0's own: `dialect.Keyword.nullable`, `dialect.Keyword.discriminator`,
+  `dialect.Keyword.xml`, `dialect.Keyword.external_docs` and `dialect.Keyword.example`.
+- The enum of `Program.Op.format` has a new member, `hostname_ascii`: `hostname` before draft-07.
 
 ### Added
 
@@ -24,6 +31,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of a `oneOf` that are valid. `output.Cause.write` writes the sentence.
 - `Schema.Options.own_formats`: formats of the caller's own (`custom.Format`), of strings or of numbers,
   asserted wherever a schema names them. One with a built-in format's name stands in its place.
+- Drafts 04 and 06, by `$schema` or `Schema.Options.dialect`, their meta-schemas built in: draft-04's `id`,
+  its `exclusiveMinimum` and `exclusiveMaximum` as flags, and its `integer`, which `1.0` is not.
+- OpenAPI 3.0's schema object, by `Schema.Options.dialect` alone: `nullable`, and `discriminator` with its
+  `mapping`. An object is what the branch it names makes of it, and `output.Cause.discriminator` says
+  where it names none.
+- `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.
 
 ## [0.2.2] - 2026-12-28
 

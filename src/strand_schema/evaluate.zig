@@ -422,6 +422,8 @@ pub const Location = struct {
     undecidable: bool = false,
     /// Some slot reads `uniqueItems`.
     unique: bool = false,
+    /// The value read here, where it is a string.
+    text: ?[]const u8 = null,
     /// What the value read here is, where it is a container.
     container: enum { none, object, array } = .none,
     /// The first two equal items of the array, by position; where errors are
@@ -481,6 +483,8 @@ pub const Slot = struct {
     contained_undecided: u64 = 0,
     /// Members or items read.
     count: u64 = 0,
+    /// For an object: the value of the member its `discriminator` reads.
+    tag: Cause.Tag = .missing,
     /// For an object: which of the names it is searched for
     /// (`Program.Name.seen`) it has.
     seen: std.bit_set.Dynamic = .{},
@@ -506,7 +510,7 @@ pub const Slot = struct {
 /// them, below `path`.
 fn inPlacePaths(at: *const Location, path: ?*const Path, ins: Program.Instruction, count: usize, out: *std.ArrayList(?*const Path)) Error!void {
     switch (ins.op) {
-        .all_of, .any_of, .one_of => for (0..count) |k| try out.append(at.memory, try below(at, path, ins.keyword, .{ .index = k })),
+        .all_of, .any_of, .one_of, .discriminated => for (0..count) |k| try out.append(at.memory, try below(at, path, ins.keyword, .{ .index = k })),
         .conditional => |c| {
             try out.append(at.memory, try below(at, path, .@"if", .none));
             if (c.then != null) try out.append(at.memory, try below(at, path, .then, .none));
@@ -674,8 +678,11 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
         try e.consumed(digits.len -| value.number.len);
         number = Decimal.parse(value.number, digits, e.limits.exponent) catch |err| return unread(err);
     }
-    try typeChecks(e, at, kind, number);
-    if (value == .string) try leaveUnchecked(e, at, .string);
+    try typeChecks(e, at, kind, if (number) |n| .{ .value = n, .text = value.number } else null);
+    if (value == .string) {
+        at.text = value.string;
+        try leaveUnchecked(e, at, .string);
+    }
     for (at.slots.items, 0..) |*s, si| {
         if ((s.outcome == .invalid and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
         for (e.program.instructionsOf(s.node)) |ins| {
@@ -733,13 +740,28 @@ fn codePoints(s: []const u8) u64 {
     return std.unicode.utf8CountCodepoints(s) catch aegis.assert.never("strand checks every text it hands over as UTF-8");
 }
 
+/// A number of the instance: its value, and its text there.
+const Number = struct {
+    value: Decimal,
+    text: []const u8,
+
+    /// Whether it is written with no fraction and no exponent, in any of the
+    /// spellings a format has.
+    fn writtenWhole(n: Number) bool {
+        const digits = std.mem.trimStart(u8, n.text, "+-");
+        const hexadecimal = std.ascii.startsWithIgnoreCase(digits, "0x");
+        return std.mem.findAny(u8, digits, if (hexadecimal) ".pP" else ".eE") == null;
+    }
+};
+
 /// `type`, `const` and `enum`, in every slot.
-fn typeChecks(e: *Evaluator, at: *Location, kind: Kind, number: ?Decimal) Error!void {
+fn typeChecks(e: *Evaluator, at: *Location, kind: Kind, number: ?Number) Error!void {
     for (at.slots.items, 0..) |*s, si| {
         if ((s.outcome == .invalid and !e.collect) or e.program.node(s.node).verdict != .keywords) continue;
         for (e.program.instructionsOf(s.node)) |ins| {
             const pass = switch (ins.op) {
-                .type => |types| typeMatches(types, kind, number),
+                .type => |types| typeMatches(types, kind, if (number) |n| n.value.isInteger() else false),
+                .written_type => |types| typeMatches(types, kind, if (number) |n| n.writtenWhole() else false),
                 .@"const" => |c| if (at.encoding) |enc| std.mem.eql(u8, enc, c) else true,
                 .@"enum" => |list| if (at.encoding) |enc| for (list) |c| {
                     if (std.mem.eql(u8, enc, c)) break true;
@@ -756,12 +778,12 @@ fn typeChecks(e: *Evaluator, at: *Location, kind: Kind, number: ?Decimal) Error!
 }
 
 /// What a failure of `type`, `const` or `enum` turned on.
-fn typeCause(ins: Program.Instruction, kind: Kind, number: ?Decimal) Cause {
+fn typeCause(ins: Program.Instruction, kind: Kind, number: ?Number) Cause {
     return switch (ins.op) {
-        .type => |types| .{ .type = .{ .expected = types, .found = switch (kind) {
+        .type, .written_type => |types| .{ .type = .{ .expected = types, .found = switch (kind) {
             .null => .null,
             .boolean => .boolean,
-            .number => if (number.?.isInteger()) .integer else .number,
+            .number => if (if (ins.op == .type) number.?.value.isInteger() else number.?.writtenWhole()) .integer else .number,
             .string => .string,
             .object => .object,
             .array => .array,
@@ -772,14 +794,14 @@ fn typeCause(ins: Program.Instruction, kind: Kind, number: ?Decimal) Cause {
     };
 }
 
-fn typeMatches(types: Program.Types, kind: Kind, number: ?Decimal) bool {
+fn typeMatches(types: Program.Types, kind: Kind, whole: bool) bool {
     return switch (kind) {
         .null => types.contains(.null),
         .boolean => types.contains(.boolean),
         .string => types.contains(.string),
         .object => types.contains(.object),
         .array => types.contains(.array),
-        .number => types.contains(.number) or (types.contains(.integer) and number.?.isInteger()),
+        .number => types.contains(.number) or (types.contains(.integer) and whole),
     };
 }
 
@@ -830,6 +852,8 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
     defer e.close(inner);
     var roots: std.ArrayList(Root) = .empty;
     var owners: std.ArrayList(Owner) = .empty;
+    // The slots whose `discriminator` reads this member.
+    var tagged: std.ArrayList(u32) = .empty;
     for (at.slots.items, 0..) |*s, si| {
         s.count += 1;
         const info = e.program.node(s.node);
@@ -862,6 +886,7 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
                 try roots.append(inner.memory, .{ .node = n, .scope = s.scope, .path = try childPath(e, inner, s, ins, .none) });
                 try owners.append(inner.memory, .{ .slot = slot, .kind = .unevaluated });
             },
+            .discriminated => |d| if (std.mem.eql(u8, d.property, key)) try tagged.append(inner.memory, slot),
             .property_names => |n| switch (try nameOutcome(e, n, s.scope, key)) {
                 .valid => {},
                 .undecided => s.undecide(),
@@ -872,7 +897,8 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
     }
     if (e.collect) try e.instance.push(.{ .name = key });
     defer if (e.collect) e.instance.pop();
-    try child(e, at, inner, compound, roots.items, owners.items, index, null);
+    try child(e, at, inner, compound, .{ .roots = roots.items, .owners = owners.items, .always = tagged.items.len > 0 }, index, null);
+    for (tagged.items) |slot| at.slots.items[slot].tag = if (inner.text) |text| .{ .text = text } else .other;
 }
 
 /// What `n` makes of `key`, as a string instance.
@@ -918,7 +944,7 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
     if (e.collect) try e.instance.push(.{ .index = @intCast(i) });
     defer if (e.collect) e.instance.pop();
     // One equal pair settles `uniqueItems`.
-    if (!at.unique or at.duplicate != null) return child(e, at, inner, compound, roots.items, owners.items, i, null);
+    if (!at.unique or at.duplicate != null) return child(e, at, inner, compound, .{ .roots = roots.items, .owners = owners.items }, i, null);
     // `uniqueItems`: the item read whole once for its encoding and its keyed
     // hash; an equal hash compares encodings, the earlier item read again.
     const held = try compound.hold();
@@ -942,7 +968,7 @@ fn item(e: *Evaluator, at: *Location, compound: anytype, i: u64) !void {
             break;
         }
     }
-    try child(e, at, inner, compound, roots.items, owners.items, i, .{ .start = held.start, .end = held.end, .encoding = encoding });
+    try child(e, at, inner, compound, .{ .roots = roots.items, .owners = owners.items }, i, .{ .start = held.start, .end = held.end, .encoding = encoding });
 }
 
 /// Room for one more distinct item: twice what there was, once that is full,
@@ -987,18 +1013,21 @@ fn unread(err: canonical.Error) Error {
 /// lies.
 const Held = struct { start: usize, end: usize, encoding: []const u8 };
 
-/// Reads the next member's or item's value at `inner` against `roots`, each
-/// outcome to its owner, or passes over it where there are none; `held`, a
-/// value already passed over, is read from where it lies.
-fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, roots: []const Root, owners: []const Owner, index: u64, held: ?Held) !void {
-    if (roots.len == 0) {
+/// The schemas a member or an item is read against, and where the outcome of
+/// each goes. With none it is passed over, unless `always` says to read it.
+const Applied = struct { roots: []const Root, owners: []const Owner, always: bool = false };
+
+/// Reads the next member's or item's value at `inner` against `applied`;
+/// `held`, a value already passed over, is read from where it lies.
+fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, applied: Applied, index: u64, held: ?Held) !void {
+    if (applied.roots.len == 0 and !applied.always) {
         if (held == null) {
             const passed = try compound.hold();
             try e.consumed(passed.end -| passed.start);
         }
         return;
     }
-    try e.open(inner, roots);
+    try e.open(inner, applied.roots);
     if (held) |h| {
         if (inner.wantsEncoding(e.program)) inner.encoding = h.encoding;
         try compound.readHeldSeed(Read{ .e = e, .at = inner }, .{ .start = h.start, .end = h.end });
@@ -1012,7 +1041,7 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, root
         try compound.elementSeed(Read{ .e = e, .at = inner });
     }
     const j: usize = @intCast(index);
-    for (owners, 0..) |owner, k| {
+    for (applied.owners, 0..) |owner, k| {
         const outcome = inner.outcome(k);
         const s = &at.slots.items[owner.slot];
         switch (owner.kind) {
@@ -1170,42 +1199,19 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
                 link += 1;
             },
             .any_of => |nodes| {
-                const first = link;
-                var valid: usize = 0;
-                var undecided: usize = 0;
-                for (nodes) |_| {
-                    switch (keep(at, s, link)) {
-                        .valid => valid += 1,
-                        .undecided => undecided += 1,
-                        .invalid => {},
-                    }
-                    link += 1;
-                }
-                if (valid == 0 and undecided > 0) {
-                    s.undecide();
-                } else if (valid == 0) {
-                    try e.fail(at, index, ins.keyword, .any_of);
-                    for (first..link) |l| try adopt(e, at, index, @intCast(l));
-                }
+                try anyOf(e, at, index, link, nodes.len);
+                link += @intCast(nodes.len);
             },
             .one_of => |nodes| {
-                const first = link;
-                var valid: usize = 0;
-                var undecided: usize = 0;
-                for (nodes) |_| {
-                    switch (keep(at, s, link)) {
-                        .valid => valid += 1,
-                        .undecided => undecided += 1,
-                        .invalid => {},
-                    }
-                    link += 1;
+                try oneOf(e, at, index, link, nodes.len);
+                link += @intCast(nodes.len);
+            },
+            .discriminated => |d| {
+                if (at.container == .object) try byDiscriminator(e, at, index, link, d) else switch (d.of) {
+                    .any => try anyOf(e, at, index, link, d.nodes.len),
+                    .one => try oneOf(e, at, index, link, d.nodes.len),
                 }
-                if (valid <= 1 and undecided > 0) {
-                    s.undecide();
-                } else if (valid != 1) {
-                    try e.fail(at, index, ins.keyword, .{ .one_of = try validBranches(e, at, at.links.items[first..link]) });
-                    if (valid == 0) for (first..link) |l| try adopt(e, at, index, @intCast(l));
-                }
+                link += @intCast(d.nodes.len);
             },
             .not => {
                 switch (at.slots.items[at.links.items[link]].outcome) {
@@ -1239,6 +1245,52 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
             else => {},
         };
     }
+}
+
+/// How many of the `count` children from link `first` on are valid, and how
+/// many undecided.
+fn tally(at: *Location, s: *Slot, first: u32, count: usize) struct { valid: usize, undecided: usize } {
+    var valid: usize = 0;
+    var undecided: usize = 0;
+    for (0..count) |k| switch (keep(at, s, first + @as(u32, @intCast(k)))) {
+        .valid => valid += 1,
+        .undecided => undecided += 1,
+        .invalid => {},
+    };
+    return .{ .valid = valid, .undecided = undecided };
+}
+
+/// `anyOf` in the slot at `index`, its branches the `count` children from link
+/// `first` on.
+fn anyOf(e: *Evaluator, at: *Location, index: u32, first: u32, count: usize) Error!void {
+    const s = &at.slots.items[index];
+    const found = tally(at, s, first, count);
+    if (found.valid > 0) return;
+    if (found.undecided > 0) return s.undecide();
+    try e.fail(at, index, .any_of, .any_of);
+    for (0..count) |k| try adopt(e, at, index, first + @as(u32, @intCast(k)));
+}
+
+/// `oneOf`, the same.
+fn oneOf(e: *Evaluator, at: *Location, index: u32, first: u32, count: usize) Error!void {
+    const s = &at.slots.items[index];
+    const found = tally(at, s, first, count);
+    if (found.valid <= 1 and found.undecided > 0) return s.undecide();
+    if (found.valid == 1) return;
+    try e.fail(at, index, .one_of, .{ .one_of = try validBranches(e, at, at.links.items[first..][0..count]) });
+    if (found.valid == 0) for (0..count) |k| try adopt(e, at, index, first + @as(u32, @intCast(k)));
+}
+
+/// The branch the object's `discriminator` names, of those from link `first`
+/// on: the slot at `index` is valid only with it, and with one named.
+fn byDiscriminator(e: *Evaluator, at: *Location, index: u32, first: u32, d: Program.Discriminated) Error!void {
+    const tag = at.slots.items[index].tag;
+    const branch = switch (tag) {
+        .text => |text| d.choices.get(text),
+        .missing, .other => null,
+    };
+    if (branch) |k| return require(e, at, index, first + k);
+    try e.fail(at, index, .discriminator, .{ .discriminator = .{ .property = d.property, .found = tag } });
 }
 
 /// Judges what nothing evaluated of the container by the slot's

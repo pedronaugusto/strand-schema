@@ -121,7 +121,7 @@ pub const Registry = struct {
     limits: Limits,
     /// Each resource's root, by its absolute URI with no fragment.
     resources: std.StringHashMapUnmanaged(*const Value) = .empty,
-    /// Each `$anchor`, `$dynamicAnchor` and draft-07 fragment `$id`, by its
+    /// Each `$anchor`, `$dynamicAnchor` and identifier that is a fragment, by its
     /// resource and name.
     anchors: std.HashMapUnmanaged(AnchorName, Anchor, AnchorName.Context, std.hash_map.default_max_load_percentage) = .empty,
     /// Each subschema read, where it sits.
@@ -306,25 +306,28 @@ pub const Registry = struct {
         // the rest of it is read in, or an `$id`.
         const declared = member(members, "$schema");
         if (root) if (declared) |s| try r.metaschema(&scope, s);
-        const id: ?*const Value = if (around.pointed) null else member(members, "$id");
-        // In draft-07 `$ref` hides its siblings, `$id` among them.
-        const hidden = scope.dialect == .draft7 and member(members, "$ref") != null;
+        // A resource in a document of another draft is identified as its own
+        // spells it.
+        const own = dialect.rules(if (declared) |s| draftNamed(s) orelse scope.dialect else scope.dialect);
+        const id: ?*const Value = if (around.pointed) null else if (own.identifier) |name| member(members, name) else null;
+        // Where `$ref` is read alone, it hides a sibling identifier too.
+        const hidden = own.ref_alone and member(members, "$ref") != null;
         const id_text: ?[]const u8 = if (id == null or hidden) null else switch (id.?.*) {
             .string => |s| s,
             else => return error.Invalid,
         };
         if (!root and id_text != null) if (declared) |s| try r.metaschema(&scope, s);
         if (id_text) |text| {
-            if (scope.dialect == .draft7 and std.mem.startsWith(u8, text, "#")) {
-                // A plain-name fragment: an anchor in the base it is in.
-                try r.putAnchor(scope.base, text[1..], value, false);
+            if (own.fragment_identifiers and std.mem.startsWith(u8, text, "#")) {
+                // A plain-name fragment: an anchor in the base it is in. `#`
+                // alone names nothing.
+                if (text.len > 1) try r.putAnchor(scope.base, text[1..], value, false);
             } else {
                 const buffer = try r.takeSpare(scope.base, text);
                 defer r.spare = buffer;
                 const base = splitFragment(try resolve(scope.base, text, buffer)).uri;
                 const fragment = splitFragment(text).fragment orelse "";
-                // Only draft-07 lets an `$id` carry a fragment.
-                if (fragment.len > 0 and scope.dialect != .draft7) return error.Invalid;
+                if (fragment.len > 0 and !own.fragment_identifiers) return error.Invalid;
                 r.resolved +|= base.len -| text.len;
                 if (aegis.units.Bytes(usize).fromRaw(r.resolved).compare(r.limits.schema_bytes) == .gt) return error.TooLarge;
                 scope.base = try r.arena.dupe(u8, base);
@@ -333,19 +336,7 @@ pub const Registry = struct {
                 if (fragment.len > 0) try r.putAnchor(scope.base, fragment, value, false);
             }
         }
-        if (scope.dialect != .draft7 and !around.pointed) {
-            if (member(members, "$anchor")) |a| try r.putAnchor(scope.base, try anchorName(scope.dialect, a), value, false);
-        }
-        if (scope.dialect == .draft2020_12 and !around.pointed) {
-            if (member(members, "$dynamicAnchor")) |a| try r.putAnchor(scope.base, try anchorName(scope.dialect, a), value, true);
-        }
-        if (scope.dialect == .draft2019_09 and !around.pointed) {
-            // It marks a resource, at its root.
-            if (member(members, "$recursiveAnchor")) |a| switch (a.*) {
-                .boolean => |on| scope.recursive_anchor = on and place.outer == null,
-                else => return error.Invalid,
-            };
-        }
+        if (!around.pointed) try r.anchorsOf(&scope, members, value);
         try r.scopes.put(r.arena, value, scope);
         for (members) |*m| {
             const s = dialect.shape(scope.dialect, m.key) orelse continue;
@@ -361,8 +352,24 @@ pub const Registry = struct {
         }
     }
 
+    /// Reads the anchors of `value`, a schema of `members` in `scope`.
+    fn anchorsOf(r: *Registry, scope: *Scope, members: []const Member, value: *const Value) Error!void {
+        const rules = dialect.rules(scope.dialect);
+        const spelling = rules.anchors orelse return;
+        if (member(members, "$anchor")) |a| try r.putAnchor(scope.base, try anchorName(spelling, a), value, false);
+        switch (rules.searching) {
+            .none => {},
+            .dynamic_anchor => if (member(members, "$dynamicAnchor")) |a| try r.putAnchor(scope.base, try anchorName(spelling, a), value, true),
+            // It marks a resource, at its root.
+            .recursive_anchor => if (member(members, "$recursiveAnchor")) |a| switch (a.*) {
+                .boolean => |on| scope.recursive_anchor = on and scope.place.outer == null,
+                else => return error.Invalid,
+            },
+        }
+    }
+
     /// Reads the meta-schema a resource's `$schema` names into `scope`: one
-    /// of the three drafts, or a custom meta-schema, whose own `$schema`
+    /// of the drafts, or a custom meta-schema, whose own `$schema`
     /// gives the dialect and whose `$vocabulary` the vocabularies.
     fn metaschema(r: *Registry, scope: *Scope, declared: *const Value) Error!void {
         const text = switch (declared.*) {
@@ -386,7 +393,7 @@ pub const Registry = struct {
         r.failed = reading;
         scope.dialect = meta.scope.dialect;
         scope.vocabularies = meta.scope.vocabularies;
-        if (meta.scope.dialect == .draft7 or meta.value.* != .object) return;
+        if (!dialect.rules(meta.scope.dialect).vocabularies or meta.value.* != .object) return;
         const vocabularies = member(meta.value.object, "$vocabulary") orelse return;
         if (vocabularies.* != .object) return error.Invalid;
         scope.vocabularies = .empty;
@@ -454,18 +461,25 @@ fn member(members: []const Member, name: []const u8) ?*const Value {
     return null;
 }
 
-/// An `$anchor` or `$dynamicAnchor`'s name, as its draft spells one:
-/// 2020-12 `[A-Za-z_][-A-Za-z0-9._]*`, 2019-09 `[A-Za-z][-A-Za-z0-9.:_]*`.
-fn anchorName(d: Dialect, value: *const Value) Error![]const u8 {
+/// The draft `declared`, a `$schema`, names itself.
+fn draftNamed(declared: *const Value) ?Dialect {
+    return switch (declared.*) {
+        .string => |text| Dialect.fromUri(text),
+        else => null,
+    };
+}
+
+/// An `$anchor` or `$dynamicAnchor`'s name, as its draft spells one.
+fn anchorName(spelling: dialect.Rules.Anchors, value: *const Value) Error![]const u8 {
     const name = switch (value.*) {
         .string => |s| s,
         else => return error.Invalid,
     };
     if (name.len == 0) return error.Invalid;
-    const first_ok = std.ascii.isAlphabetic(name[0]) or (d == .draft2020_12 and name[0] == '_');
+    const first_ok = std.ascii.isAlphabetic(name[0]) or (spelling == .underscores and name[0] == '_');
     if (!first_ok) return error.Invalid;
     for (name[1..]) |c| {
-        const ok = std.ascii.isAlphanumeric(c) or c == '-' or c == '.' or c == '_' or (d == .draft2019_09 and c == ':');
+        const ok = std.ascii.isAlphanumeric(c) or c == '-' or c == '.' or c == '_' or (spelling == .colons and c == ':');
         if (!ok) return error.Invalid;
     }
     return name;
@@ -510,7 +524,7 @@ test "every reference in the embedded meta-schemas resolves" {
     var r: Registry = .init(state.allocator(), testing.io, null, .{});
     for (metaschemas.all) |d| _ = try r.lookup(default_base, d.uri, .draft2020_12);
     // Each document's own `$schema` chose its dialect.
-    try expect.equal(Dialect.draft7, r.targetOf(r.resources.get(Dialect.draft7.uri()).?).scope.dialect);
+    try expect.equal(Dialect.draft7, r.targetOf(r.resources.get(Dialect.draft7.uri().?).?).scope.dialect);
     try expect.equal(Dialect.draft2019_09, r.targetOf(r.resources.get("https://json-schema.org/draft/2019-09/meta/core").?).scope.dialect);
     // The references, collected before any is followed.
     var references: std.ArrayList(struct { scope: Scope, text: []const u8 }) = .empty;
@@ -613,6 +627,39 @@ test "draft-07: a fragment `$id` is an anchor, and `$ref` hides a sibling `$id`"
     var r2: Registry = .init(a, testing.io, null, .{});
     _ = try r2.add("http://example.com/x.json", try document(a, "{\"$anchor\": \"x\"}"), .draft7);
     try expect.failure(error.UnresolvedReference, r2.lookup("http://example.com/x.json", "#x", .draft7));
+}
+
+test "draft-04: `id` identifies, and `$id` is no keyword" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var r: Registry = .init(a, testing.io, null, .{});
+    const t = try r.add(null, try document(a,
+        \\{"$schema": "http://json-schema.org/draft-04/schema#", "id": "http://example.com/four.json#",
+        \\ "definitions": {
+        \\   "A": {"id": "#foo", "type": "integer"},
+        \\   "B": {"id": "b.json", "type": "string"},
+        \\   "C": {"$id": "c.json"},
+        \\   "D": {"id": "#"}, "E": {"id": "#"}}}
+    ), .draft2020_12);
+    try testing.expectEqualStrings("http://example.com/four.json", t.scope.base);
+    try testing.expectEqualStrings("integer", member((try r.lookup(t.scope.base, "#foo", .draft4)).value.object, "type").?.string);
+    try testing.expectEqualStrings("string", member((try r.lookup(t.scope.base, "b.json", .draft4)).value.object, "type").?.string);
+    try expect.failure(error.UnresolvedReference, r.lookup(t.scope.base, "c.json", .draft4));
+}
+
+test "a resource in a document of another draft is identified as its own spells it" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var r: Registry = .init(a, testing.io, null, .{});
+    const t = try r.add(null, try document(a,
+        \\{"$defs": {
+        \\   "four": {"$schema": "http://json-schema.org/draft-04/schema#", "id": "http://example.com/four.json"},
+        \\   "none": {"id": "http://example.com/none.json"}}}
+    ), .draft2020_12);
+    try expect.equal(Dialect.draft4, (try r.lookup(t.scope.base, "http://example.com/four.json", .draft2020_12)).scope.dialect);
+    try expect.failure(error.UnresolvedReference, r.lookup(t.scope.base, "http://example.com/none.json", .draft2020_12));
 }
 
 test "a document's own `$schema` decides whether its `$ref` hides its `$id`, whatever draft it is read in" {
@@ -758,6 +805,17 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
     try shakedown.check(testing.allocator, {}, struct {
         const host = "http://h.example";
         const retrieval = host ++ "/r/doc.json";
+        const drafts = [_]Dialect{ .draft4, .draft6, .draft7, .draft2019_09, .draft2020_12 };
+
+        /// Whether `d` is of the drafts whose identifier may be a fragment
+        /// and whose `$ref` hides it: draft-07 and those before.
+        fn early(d: Dialect) bool {
+            return d == .draft4 or d == .draft6 or d == .draft7;
+        }
+
+        fn identifier(d: Dialect) []const u8 {
+            return if (d == .draft4) "id" else "$id";
+        }
 
         /// A schema position the document has, and what the registry must
         /// make of it.
@@ -818,8 +876,8 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
                 try g.write("{{", .{});
                 var first = true;
                 const n = gen.intRange(g.s, u8, 0, 3);
-                const kind = gen.intRange(g.s, u8, 0, if (g.d == .draft7) 6 else 5);
-                const hidden = g.d == .draft7 and kind != 0 and gen.boolean(g.s);
+                const kind = gen.intRange(g.s, u8, 0, if (early(g.d)) 6 else 5);
+                const hidden = early(g.d) and kind != 0 and gen.boolean(g.s);
                 if (hidden) {
                     try g.write("\"$ref\": \"#\"", .{});
                     first = false;
@@ -834,10 +892,10 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
                         3 => .{ try g.a.print("../f{d}.json", .{n}), try g.a.print("{s}f{d}.json", .{ parent(dir), n }) },
                         4 => .{ try g.a.print(host ++ "/a{d}/f{d}.json", .{ n, n }), try g.a.print("/a{d}/f{d}.json", .{ n, n }) },
                         5 => .{ try g.a.print("d{d}/", .{n}), try g.a.print("{s}d{d}/", .{ dir, n }) },
-                        // draft-07's plain-name fragment, an anchor.
+                        // A plain-name fragment, an anchor.
                         else => .{ try g.a.print("#n{d}", .{n}), base },
                     };
-                    try g.write("\"$id\": \"{s}\"", .{id_and_path[0]});
+                    try g.write("\"{s}\": \"{s}\"", .{ identifier(g.d), id_and_path[0] });
                     if (!hidden) {
                         if (kind == 6) {
                             e.anchor = try g.a.print(host ++ "{s}#n{d}", .{ base, n });
@@ -849,7 +907,7 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
                         }
                     }
                 }
-                if (g.d != .draft7 and gen.intRange(g.s, u8, 0, 3) == 0) {
+                if (!early(g.d) and gen.intRange(g.s, u8, 0, 3) == 0) {
                     if (!first) try g.write(", ", .{});
                     first = false;
                     const name: []const u8 = if (gen.boolean(g.s)) "a" else "b";
@@ -858,7 +916,7 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
                     try g.claim(e.anchor.?);
                 }
                 try g.schemas.append(g.a, e);
-                // A draft-07 `$ref`'s siblings are not read; the generator
+                // The siblings of a `$ref` read alone are not; the generator
                 // writes none, rather than guess at schemas under them.
                 if (depth < 3 and !hidden) {
                     const keywords = [_][]const u8{ "properties", "allOf", "not", "items", "$defs", "prefixItems", "enum", "const", "x-unknown" };
@@ -899,7 +957,7 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
                 const map = std.mem.eql(u8, keyword, "$defs");
                 const pointer = if (array) try g.a.print("{s}/0", .{at}) else if (map) try g.a.print("{s}/k0", .{at}) else at;
                 if (array) try g.write("[", .{}) else if (map) try g.write("{{\"k0\": ", .{});
-                try g.write("{{\"$id\": \"{s}\", \"type\": \"string\"}}", .{id});
+                try g.write("{{\"{s}\": \"{s}\", \"type\": \"string\"}}", .{ identifier(g.d), id });
                 if (array) try g.write("]", .{}) else if (map) try g.write("}}", .{});
                 try g.opaque_ids.append(g.a, .{ .pointer = pointer, .base = base, .id = id });
             }
@@ -909,7 +967,7 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
         /// meta-schema says.
         fn schemaKeyword(d: Dialect, keyword: []const u8) bool {
             if (std.mem.eql(u8, keyword, "enum") or std.mem.eql(u8, keyword, "const") or std.mem.eql(u8, keyword, "x-unknown")) return false;
-            if (std.mem.eql(u8, keyword, "$defs")) return d != .draft7;
+            if (std.mem.eql(u8, keyword, "$defs")) return !early(d);
             if (std.mem.eql(u8, keyword, "prefixItems")) return d == .draft2020_12;
             return true;
         }
@@ -918,7 +976,7 @@ test "any document: each subschema's base, identifiers and anchors, as RFC 3986 
             var state: std.heap.ArenaAllocator = .init(testing.allocator);
             defer state.deinit();
             const a = state.allocator();
-            const d = std.enums.values(Dialect)[shakedown.gen.intRange(case.source, usize, 0, 2)];
+            const d = drafts[shakedown.gen.intRange(case.source, usize, 0, drafts.len - 1)];
             var g: Gen = .{ .a = a, .s = case.source, .d = d };
             try g.claim(retrieval);
             try g.schema("", "/r/doc.json", 0);

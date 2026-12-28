@@ -48,6 +48,7 @@ pub fn main(init: std.process.Init) !void {
     try ownFormat(gpa, io, scratch.allocator());
     try openapi(gpa, io, scratch.allocator());
     try entries(gpa, io, scratch.allocator());
+    try content(gpa, io, scratch.allocator());
 }
 
 /// What a program does with a failure's values: here, a line for each a
@@ -128,4 +129,19 @@ fn entries(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void
     std.debug.assert(!try schemas.validate(io, scratch, strand.json, "[{\"city\": \"Porto\"}, {}]", .{ .entry = schemas.entry(route).? }));
 
     // --- README:entries ---
+}
+
+/// A document inside a string of another.
+fn content(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void {
+    // --- README:content ---
+
+    var schema = try strand_schema.Schema.compile(gpa, io, strand.json,
+        \\{"contentEncoding": "base64", "contentMediaType": "application/json", "contentSchema": {"required": ["sub"]}}
+    , .{ .content = .assert });
+    defer schema.deinit();
+    // {"sub":"a"} and {} in base64.
+    std.debug.assert(try schema.validate(io, scratch, strand.json, "\"eyJzdWIiOiJhIn0=\"", .{}));
+    std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"e30=\"", .{}));
+
+    // --- README:content ---
 }

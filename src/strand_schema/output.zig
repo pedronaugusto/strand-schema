@@ -53,6 +53,13 @@ pub const Cause = union(enum) {
     pattern: []const u8,
     /// The format the value is not of, by its name.
     format: []const u8,
+    /// The encoding the string is not in, by its name.
+    content_encoding: []const u8,
+    /// The media type the content is no document of.
+    content_media_type: []const u8,
+    /// The document the string holds is invalid. What of it failed has no
+    /// location in the instance, and is not said.
+    content_schema,
     /// The first two equal items, by position.
     unique_items: Pair,
     contains: Contained,
@@ -160,6 +167,15 @@ pub const Cause = union(enum) {
                 try w.writeAll("the value is not of the format ");
                 try quote(w, name);
             },
+            .content_encoding => |name| {
+                try w.writeAll("the string is not in the encoding ");
+                try quote(w, name);
+            },
+            .content_media_type => |name| {
+                try w.writeAll("the content is no document of the media type ");
+                try quote(w, name);
+            },
+            .content_schema => try w.writeAll("the content is invalid against contentSchema"),
             .unique_items => |pair| try w.print("the items at {d} and {d} are equal", .{ pair.first, pair.second }),
             .contains => |n| {
                 try w.print("{d} items are valid against contains, where at least {d}", .{ n.found, n.min });

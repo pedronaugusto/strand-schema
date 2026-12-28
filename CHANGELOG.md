@@ -15,7 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   value in the schema.
 - `Program.Op` has new tags, and a switch over every one names them too: `Program.Op.own_format`, a
   format of the caller's; `Program.Op.written_type`, a `type` whose `integer` is a matter of spelling;
-  `Program.Op.discriminated`, a `oneOf` or `anyOf` beside a `discriminator`.
+  `Program.Op.discriminated`, a `oneOf` or `anyOf` beside a `discriminator`; `Program.Op.content`, the
+  content keywords asserted.
 - `Dialect` has new members, `Dialect.draft4`, `Dialect.draft6` and `Dialect.openapi3_0`, and
   `Dialect.uri` returns `?[]const u8`, null for the last. `$schema` naming draft-04 or draft-06 was
   `error.UnknownDialect`, and is read in that draft.
@@ -40,6 +41,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what they share compiled once. `Schema.entry` finds one and `Schema.ValidateOptions.entry` takes it.
 - `Loader.Table`, a loader over documents by URI, and `Schema.load`, which compiles entries of a loader's
   documents with no document of its own.
+- `Schema.Options.content = .assert`: a string is decoded by its `contentEncoding` (RFC 4648's, read
+  strictly), is a JSON document where its `contentMediaType` is JSON's, and that document is held to its
+  `contentSchema`. They stay annotations unless asked for.
 - `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.
 
 ## [0.2.2] - 2026-12-28

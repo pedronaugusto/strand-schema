@@ -222,7 +222,6 @@ const unrunnable = [_][2][]const u8{};
 /// for every case in it), the drafts by release (empty for all), and why.
 const skipped = [_][4][]const u8{
     .{ "optional/dependencies-compatibility.json", "", "2019,2020", "`dependencies` is draft-07's: 2019-09 and 2020-12 replaced it with `dependentRequired` and `dependentSchemas`, which strand reads" },
-    .{ "optional/content.json", "", "7", "`contentEncoding` and `contentMediaType` are annotations: strand decodes no content" },
 } ++ uts46;
 
 /// Asserted `idn-hostname` and `idn-email` cases that map a name by UTS #46
@@ -282,14 +281,17 @@ fn runDraft(d: Dialect, mode: Mode, files: []const suite.File, tally: *Tally) !v
             var diagnostics: Schema.Diagnostics = .{};
             const schema_text = try text(a, member(fields, "schema").?);
             const formats: @FieldType(Schema.Options, "formats") = if (mode == .assert) .assert else .annotate;
+            // The one file that has content asserted; `content.json` has it
+            // annotated.
+            const content: @FieldType(Schema.Options, "content") = if (std.mem.eql(u8, file.name, "optional/content.json")) .assert else .annotate;
             var downgrading = false;
-            var schema = Schema.compile(gpa, std.testing.io, strand.json, schema_text, .{ .dialect = d, .loader = &loader.loader, .diagnostics = &diagnostics, .formats = formats }) catch |err| retry: {
+            var schema = Schema.compile(gpa, std.testing.io, strand.json, schema_text, .{ .dialect = d, .loader = &loader.loader, .diagnostics = &diagnostics, .formats = formats, .content = content }) catch |err| retry: {
                 if (err == error.UnsupportedPattern and listed(unrunnable, file.name, description)) {
                     // Refused, as named; under `.downgrade` it compiles and
                     // says so.
                     tally.refused += 1;
                     downgrading = true;
-                    break :retry try Schema.compile(gpa, std.testing.io, strand.json, schema_text, .{ .dialect = d, .loader = &loader.loader, .formats = formats, .unsupported_pattern = .downgrade });
+                    break :retry try Schema.compile(gpa, std.testing.io, strand.json, schema_text, .{ .dialect = d, .loader = &loader.loader, .formats = formats, .content = content, .unsupported_pattern = .downgrade });
                 }
                 std.debug.print("{s} {s} \"{s}\": compile {s} at {s}\n", .{ @tagName(d), file.name, description, @errorName(err), diagnostics.location() });
                 tally.failed += 1;

@@ -13,6 +13,7 @@ const dialect = @import("dialect.zig");
 const spectra = @import("spectra");
 const formats = @import("formats.zig");
 const custom = @import("custom.zig");
+const content = @import("content.zig");
 
 /// A node of one program: positions only, branded so they are no other
 /// integer.
@@ -106,6 +107,17 @@ pub const Discriminated = struct {
     choices: std.StringHashMapUnmanaged(u32),
 };
 
+/// What a string is held to as a document (`Options.content = .assert`), in
+/// the order it is asked: that it is in the encoding, that what that decodes to
+/// is JSON, and that the document is valid.
+pub const Content = struct {
+    encoding: ?struct { of: content.Encoding, name: []const u8 },
+    /// `contentMediaType`, where it is one JSON has.
+    media_type: ?[]const u8,
+    /// `contentSchema`, only beside a `media_type`.
+    schema: ?Node,
+};
+
 pub const Op = union(enum) {
     type: Types,
     /// `type` where `integer` is a number written with no fraction and no
@@ -135,6 +147,7 @@ pub const Op = union(enum) {
     format: formats.Kind,
     /// A format of the caller's, always asserted.
     own_format: *const custom.Format,
+    content: Content,
     min_items: u64,
     max_items: u64,
     unique_items,
@@ -199,6 +212,7 @@ pub const Op = union(enum) {
             .prefix_items, .items, .contains, .properties, .pattern_properties, .unchecked_members, .additional_properties, .property_names => 5,
             .ref, .dynamic_ref, .recursive_ref => 6,
             .all_of, .any_of, .one_of, .discriminated, .not, .conditional, .dependent_schemas => 7,
+            .content => 8,
             .unevaluated_items, .unevaluated_properties => 9,
         };
     }

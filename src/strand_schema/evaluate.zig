@@ -697,6 +697,11 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
                 .pattern => |re| if (value == .string) try e.matches(re, value.string) else true,
                 .format => |format| if (value == .string) try formats.check(at.memory, format, value.string) else true,
                 .own_format => |own| if (formatted(own, value)) |text| try own.vtable.check(own, at.memory, text) else true,
+                // It fails by the keyword of the three that it is.
+                .content => |c| pass: {
+                    if (value == .string) try content(e, at, @intCast(si), c, value.string);
+                    break :pass true;
+                },
                 else => true,
             };
             if (!pass) {
@@ -706,6 +711,61 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
             }
         }
     }
+}
+
+/// Holds `text` to `c` in the slot at `index`: decoded, read as JSON, and that
+/// document valid.
+fn content(e: *Evaluator, at: *Location, index: u32, c: Program.Content, text: []const u8) Error!void {
+    var bytes = text;
+    if (c.encoding) |encoding| {
+        bytes = try encoding.of.decode(at.memory, text) orelse return e.fail(at, index, .content_encoding, .{ .content_encoding = encoding.name });
+        try e.consumed(bytes.len);
+    }
+    const media_type = c.media_type orelse return;
+    const s = &at.slots.items[index];
+    const root: ?Root = if (c.schema) |n| .{ .node = n, .scope = s.scope } else null;
+    const outcome = try document(e, at, bytes, root) orelse return e.fail(at, index, .content_media_type, .{ .content_media_type = media_type });
+    switch (outcome) {
+        .valid => {},
+        .undecided => s.undecide(),
+        .invalid => try e.fail(at, index, .content_schema, .content_schema),
+    }
+}
+
+/// What `root` makes of the JSON document `bytes`, which a string at `at` holds;
+/// null where it is none. It is read as an instance of its own, a level below
+/// the string: `Limits.depth` bounds them together, so content in content ends.
+fn document(e: *Evaluator, at: *Location, bytes: []const u8, root: ?Root) Error!?Outcome {
+    var limits = e.limits.instance(bytes.len);
+    limits.depth = e.limits.depth -| e.depth;
+    const parsing: strand.json.ParseOptions = .{ .limits = limits };
+    // Its text is gone with the string's memory, so nothing of it is kept.
+    const collecting = e.collect;
+    e.collect = false;
+    defer e.collect = collecting;
+    const inner = try e.begin();
+    defer e.close(inner);
+    const roots: []const Root = if (root) |*r| r[0..1] else &.{};
+    try e.open(inner, roots);
+    if (inner.wantsEncoding(e.program)) {
+        const whole = strand.json.parseLeaky(Value, at.memory, bytes, parsing) catch |err| return notRead(err);
+        inner.encoding = try encodingOf(e, inner, whole);
+    }
+    strand.json.parseLeakySeeded(Read{ .e = e, .at = inner }, at.memory, bytes, parsing) catch |err| return notRead(err);
+    return if (root == null) .valid else inner.outcome(0);
+}
+
+/// Null where `err` says that a string's content is no document, and otherwise
+/// the validation's own error.
+fn notRead(err: anyerror) Error!?Outcome {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.TooManyFrames => error.TooManyFrames,
+        error.Canceled => error.Canceled,
+        error.TooLarge => error.TooLarge,
+        error.InputLimit, error.DepthLimit, error.ItemLimit, error.LengthLimit, error.AllocationLimit, error.WorkLimit => error.TooLarge,
+        else => null,
+    };
 }
 
 /// The text of `v` a format of the caller's checks, null where the format is

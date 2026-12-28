@@ -146,6 +146,21 @@ std.debug.assert(!try schemas.validate(io, scratch, strand.json, "[{\"city\": \"
 ```
 <!-- END GENERATED -->
 
+A string that holds a document is checked as one where `.content = .assert` asks for it: its
+`contentEncoding`, its `contentMediaType` where that is JSON's, and its `contentSchema`.
+
+<!-- BEGIN GENERATED zig build docs -- content -->
+```zig
+var schema = try strand_schema.Schema.compile(gpa, io, strand.json,
+    \\{"contentEncoding": "base64", "contentMediaType": "application/json", "contentSchema": {"required": ["sub"]}}
+, .{ .content = .assert });
+defer schema.deinit();
+// {"sub":"a"} and {} in base64.
+std.debug.assert(try schema.validate(io, scratch, strand.json, "\"eyJzdWIiOiJhIn0=\"", .{}));
+std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"e30=\"", .{}));
+```
+<!-- END GENERATED -->
+
 ## Install
 
 Requires Zig 0.17.1. Fetch with

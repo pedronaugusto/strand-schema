@@ -27,14 +27,15 @@ const schemas = [_][]const u8{
     "{\"$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$recursiveAnchor\": true, \"properties\": {\"r\": {\"$recursiveRef\": \"#\"}}}",
     "{\"$schema\": \"http://json-schema.org/draft-04/schema#\", \"id\": \"http://e.com/4\", \"type\": \"integer\", \"minimum\": 1, \"exclusiveMinimum\": true}",
     "{\"oneOf\": [{\"$ref\": \"#/components/schemas/A\"}, {\"nullable\": true, \"type\": \"string\"}], \"discriminator\": {\"propertyName\": \"c\", \"mapping\": {\"d\": \"A\"}}, \"components\": {\"schemas\": {\"A\": {\"required\": [\"a\"]}}}}",
+    "{\"$id\": \"http://e.com/c\", \"items\": {\"contentEncoding\": \"base64\", \"contentMediaType\": \"application/json\", \"contentSchema\": {\"$ref\": \"c\"}}}",
     "true",
 };
 
 const instances = [_][]const u8{
-    "{\"a\": 1}",                    "[[1], [2, [3]], []]",      "\"aaa\"",
-    "{\"x\": 1, \"y\": [1, 1.0]}",   "[\"2020-02-29\", [1, 2]]", "{\"c\": {\"c\": 1}, \"d\": null}",
-    "{\"x-1\": \"::1\", \"ab\": 2}", "[null, null, 1]",          "1e400",
-    "{\"r\": {\"r\": {\"r\": {}}}}",
+    "{\"a\": 1}",                    "[[1], [2, [3]], []]",          "\"aaa\"",
+    "{\"x\": 1, \"y\": [1, 1.0]}",   "[\"2020-02-29\", [1, 2]]",     "{\"c\": {\"c\": 1}, \"d\": null}",
+    "{\"x-1\": \"::1\", \"ab\": 2}", "[null, null, 1]",              "1e400",
+    "{\"r\": {\"r\": {\"r\": {}}}}", "[\"WyJXekZkIl0=\", \"WzFd\"]",
 };
 
 test "fuzz: compiling any bytes makes a schema or a named error" {
@@ -64,6 +65,7 @@ test "fuzz: validating any instance against any schema gives a verdict or a name
             const schema_bytes = if (gen.boolean(s)) schemas[gen.intRange(s, usize, 0, schemas.len - 1)] else gen.mutated(s, &schema_buffer, &schemas);
             var compiled = Schema.compile(testing.allocator, testing.io, strand.json, schema_bytes, .{
                 .formats = if (gen.boolean(s)) .assert else .annotate,
+                .content = if (gen.boolean(s)) .assert else .annotate,
                 .unsupported_pattern = .downgrade,
                 .limits = .{ .frames = gen.intRange(s, usize, 1, 256), .state = .fromRaw(gen.intRange(s, usize, 0, 4096)), .errors = gen.intRange(s, usize, 0, 8), .depth = gen.intRange(s, usize, 1, 16) },
             }) catch return;

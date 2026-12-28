@@ -18,6 +18,7 @@ const registry = @import("registry.zig");
 const Program = @import("Program.zig");
 const formats = @import("formats.zig");
 const custom = @import("custom.zig");
+const content = @import("content.zig");
 const spectra = @import("spectra");
 
 const Value = strand.json.Value;
@@ -53,6 +54,12 @@ pub const Options = struct {
     /// whatever `formats` says; the first of two with one name is the one.
     /// The schema keeps the pointers.
     own_formats: []const *const custom.Format = &.{},
+    /// `contentEncoding`, `contentMediaType` and `contentSchema` annotations, as
+    /// every draft has them, or asserted: a string is decoded from one of RFC
+    /// 4648's encodings, is JSON where the media type says so, and the document
+    /// it holds is valid against `contentSchema`. An encoding or a media type
+    /// strand does not know stays an annotation.
+    content: enum { annotate, assert } = .annotate,
     /// A `pattern` or `patternProperties` spectra cannot run in linear time
     /// (a backreference, a lookbehind, a nested lookaround): refused with
     /// `UnsupportedPattern`, or left unchecked and listed in
@@ -422,7 +429,30 @@ const Compiler = struct {
                 .content_encoding, .content_media_type, .content_schema => {},
             }
         }
+        if (c.options.content == .assert) try c.contentKeywords(ops, present);
         c.keyword = null;
+    }
+
+    /// `contentEncoding`, `contentMediaType` and `contentSchema`, asserted
+    /// together by the first of them there.
+    fn contentKeywords(c: *Compiler, ops: *std.ArrayList(Program.Instruction), present: *std.EnumArray(Keyword, ?*const Value)) Error!void {
+        var made: Program.Content = .{ .encoding = null, .media_type = null, .schema = null };
+        if (present.get(.content_encoding)) |v| {
+            c.keyword = .content_encoding;
+            const name = try string(v);
+            if (content.Encoding.fromName(name)) |of| made.encoding = .{ .of = of, .name = name };
+        }
+        if (present.get(.content_media_type)) |v| {
+            c.keyword = .content_media_type;
+            const name = try string(v);
+            if (content.isJson(name)) {
+                made.media_type = name;
+                c.keyword = .content_schema;
+                if (present.get(.content_schema)) |inner| made.schema = try c.schema(inner);
+            }
+        }
+        if (made.encoding != null) return c.emit(ops, .content_encoding, present.get(.content_encoding).?, .{ .content = made }); // read above
+        if (made.media_type != null) return c.emit(ops, .content_media_type, present.get(.content_media_type).?, .{ .content = made }); // the same
     }
 
     /// `type`, with the `null` a `nullable` beside it adds.
@@ -1078,23 +1108,17 @@ test "vocabularies: a custom meta-schema's $vocabulary decides which keywords ar
     defer state.deinit();
     const a = state.allocator();
     var table: Loader.Table = .{ .documents = &.{
-        .{
-            .uri = "http://localhost:1234/no-validation.json",
-            .bytes =
-            \\{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "http://localhost:1234/no-validation.json",
-            \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/applicator": true, "https://json-schema.org/draft/2020-12/vocab/core": true}}
+        .{ .uri = "http://localhost:1234/no-validation.json", .bytes =
+        \\{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "http://localhost:1234/no-validation.json",
+        \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/applicator": true, "https://json-schema.org/draft/2020-12/vocab/core": true}}
         },
-        .{
-            .uri = "http://localhost:1234/custom-required.json",
-            .bytes =
-            \\{"$schema": "https://json-schema.org/draft/2020-12/schema",
-            \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "http://example.com/vocab/custom": true}}
+        .{ .uri = "http://localhost:1234/custom-required.json", .bytes =
+        \\{"$schema": "https://json-schema.org/draft/2020-12/schema",
+        \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "http://example.com/vocab/custom": true}}
         },
-        .{
-            .uri = "http://localhost:1234/custom-optional.json",
-            .bytes =
-            \\{"$schema": "https://json-schema.org/draft/2020-12/schema",
-            \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/validation": true, "http://example.com/vocab/custom": false}}
+        .{ .uri = "http://localhost:1234/custom-optional.json", .bytes =
+        \\{"$schema": "https://json-schema.org/draft/2020-12/schema",
+        \\ "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/validation": true, "http://example.com/vocab/custom": false}}
         },
     } };
     const p = try compiled(a,

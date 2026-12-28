@@ -14,8 +14,8 @@
 //! member or item where `unevaluatedProperties` or `unevaluatedItems` needs
 //! them, a keyed hash per item for `uniqueItems`, and why each slot failed where
 //! the errors are asked for. Beside them are the search caches of the patterns
-//! run, within `Limits.patterns`. A value's canonical encoding, for `const`, `enum`
-//! and `uniqueItems`, is the one place a value is held whole: strand reads it
+//! run, within `Limits.patterns`. For `const`, `enum`, `uniqueItems` and the
+//! caller's own keywords a value is held whole, and nowhere else: strand reads it
 //! into the validation's scratch, where that and the text it decodes stay until
 //! the caller resets it, within `Limits.allocation`.
 //! Each slot knows the resources entered on the way to it, the dynamic scope a
@@ -99,8 +99,8 @@ pub const Failure = struct {
     /// How its schema was reached.
     path: ?*const Path,
     node: Node,
-    /// Null for the schema itself, `false`.
-    keyword: ?dialect.Keyword,
+    /// Its name, as a location has it; null for the schema itself, `false`.
+    keyword: ?[]const u8,
     cause: Cause,
 };
 
@@ -247,7 +247,7 @@ pub const Evaluator = struct {
     /// Marks the slot at `index` failed and, collecting, keeps why: the
     /// keyword (null for the schema itself) and its cause, what that points to
     /// in `at`'s memory or lasting as long as the validation.
-    fn fail(e: *Evaluator, at: *Location, index: u32, keyword: ?dialect.Keyword, cause: Cause) Error!void {
+    fn fail(e: *Evaluator, at: *Location, index: u32, keyword: ?[]const u8, cause: Cause) Error!void {
         const s = &at.slots.items[index];
         s.outcome = .invalid;
         if (!e.collect or s.errors.items.len >= e.limits.errors) return;
@@ -299,6 +299,7 @@ pub const Evaluator = struct {
             .one_of, .unevaluated_items => |*list| list.* = try e.keepAll(at, u64, list.*),
             .required, .unevaluated_properties => |*list| list.* = try e.keepAll(at, []const u8, list.*),
             .dependent_required => |*list| list.* = try e.keepAll(at, Cause.Dependent, list.*),
+            .own_keyword => |*own| own.reason = try e.keepAll(at, u8, own.reason),
             else => {},
         }
         return kept;
@@ -333,8 +334,7 @@ pub const Evaluator = struct {
         std.mem.reverse(*const Path, steps.items);
         var path: std.Io.Writer.Allocating = .init(e.scratch);
         writePath(&path.writer, steps.items) catch return error.OutOfMemory;
-        const name: ?[]const u8 = if (failure.keyword) |k| k.name() else null;
-        if (name) |n| path.writer.print("/{s}", .{n}) catch return error.OutOfMemory;
+        if (failure.keyword) |n| path.writer.print("/{s}", .{n}) catch return error.OutOfMemory;
         const info = e.program.node(failure.node);
         var message: std.Io.Writer.Allocating = .init(e.scratch);
         const cause = placed(failure);
@@ -342,7 +342,7 @@ pub const Evaluator = struct {
         return .{
             .instance_location = instance.written(),
             .keyword_location = path.written(),
-            .absolute_keyword_location = try info.place.absolute(e.scratch, info.base, name),
+            .absolute_keyword_location = try info.place.absolute(e.scratch, info.base, failure.keyword),
             .cause = cause,
             .message = message.written(),
         };
@@ -410,9 +410,10 @@ pub const Location = struct {
     links: std.ArrayList(u32) = .empty,
     /// The slots of the roots, in the order they were given.
     roots: std.ArrayList(u32) = .empty,
-    /// The value's canonical encoding, where a container's `const` or
-    /// `enum` asks for it.
+    /// The value's canonical encoding, where a `const` or an `enum` asks for
+    /// it, and the value itself, where a keyword of the caller's does.
     encoding: ?[]const u8 = null,
+    whole: ?Value = null,
     /// Some slot reads `unevaluatedProperties` or `unevaluatedItems`: every
     /// slot keeps which members or items it evaluated.
     tracking: bool = false,
@@ -455,13 +456,24 @@ pub const Location = struct {
     /// How full the table gets, in hundredths.
     const distinct_load: u64 = 80;
 
-    /// Whether any slot compares the whole value.
-    pub fn wantsEncoding(at: *const Location, p: *const Program) bool {
+    /// What the slots ask of the whole value.
+    pub const Wants = struct {
+        encoding: bool = false,
+        value: bool = false,
+
+        pub fn any(w: Wants) bool {
+            return w.encoding or w.value;
+        }
+    };
+
+    pub fn wants(at: *const Location, p: *const Program) Wants {
+        var found: Wants = .{};
         for (at.slots.items) |s| for (p.instructionsOf(s.node)) |ins| switch (ins.op) {
-            .@"const", .@"enum" => return true,
+            .@"const", .@"enum" => found.encoding = true,
+            .own_keyword => found.value = true,
             else => {},
         };
-        return false;
+        return found;
     }
 
     /// What root `i` makes of the value, once settled.
@@ -507,17 +519,17 @@ pub const Slot = struct {
 };
 
 /// The keyword locations of the slots `ins` applies in place, `count` of
-/// them, below `path`.
+/// them, below `path`. No keyword of the caller's applies any.
 fn inPlacePaths(at: *const Location, path: ?*const Path, ins: Program.Instruction, count: usize, out: *std.ArrayList(?*const Path)) Error!void {
     switch (ins.op) {
-        .all_of, .any_of, .one_of, .discriminated => for (0..count) |k| try out.append(at.memory, try below(at, path, ins.keyword, .{ .index = k })),
+        .all_of, .any_of, .one_of, .discriminated => for (0..count) |k| try out.append(at.memory, try below(at, path, ins.keyword.?, .{ .index = k })),
         .conditional => |c| {
             try out.append(at.memory, try below(at, path, .@"if", .none));
             if (c.then != null) try out.append(at.memory, try below(at, path, .then, .none));
             if (c.@"else" != null) try out.append(at.memory, try below(at, path, .@"else", .none));
         },
-        .dependent_schemas => |deps| for (deps) |dep| try out.append(at.memory, try below(at, path, ins.keyword, .{ .name = dep.name })),
-        else => for (0..count) |_| try out.append(at.memory, try below(at, path, ins.keyword, .none)),
+        .dependent_schemas => |deps| for (deps) |dep| try out.append(at.memory, try below(at, path, ins.keyword.?, .{ .name = dep.name })),
+        else => for (0..count) |_| try out.append(at.memory, try below(at, path, ins.keyword.?, .none)),
     }
 }
 
@@ -531,7 +543,7 @@ fn below(at: *const Location, path: ?*const Path, keyword: dialect.Keyword, unde
 /// The keyword location of a slot of `inner`, a child's, collecting; null
 /// otherwise.
 fn childPath(e: *Evaluator, inner: *const Location, s: *const Slot, ins: Program.Instruction, under: Path.Under) error{OutOfMemory}!?*const Path {
-    return if (e.collect) try below(inner, s.path, ins.keyword, under) else null;
+    return if (e.collect) try below(inner, s.path, ins.keyword.?, under) else null; // no keyword of the caller's applies a schema
 }
 
 /// The keyword location `steps` make, the first of them first.
@@ -668,7 +680,7 @@ fn read(e: *Evaluator, at: *Location, access: anytype) (@TypeOf(access.*).Error 
 
 /// A scalar's checks, in every slot.
 fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
-    if (at.wantsEncoding(e.program)) at.encoding = try encodingOf(e, at, value);
+    try readWhole(e, at, at.wants(e.program), value);
     const digits: []u8 = if (value == .number) try at.memory.alloc(u8, Decimal.room(value.number, e.limits.exponent)) else &.{};
     defer at.memory.free(digits);
     var number: ?Decimal = null;
@@ -705,7 +717,7 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, scalarCause(ins, value));
+                try e.fail(at, @intCast(si), ins.name(), scalarCause(ins, value));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
@@ -718,17 +730,17 @@ fn scalar(e: *Evaluator, at: *Location, kind: Kind, value: Value) Error!void {
 fn content(e: *Evaluator, at: *Location, index: u32, c: Program.Content, text: []const u8) Error!void {
     var bytes = text;
     if (c.encoding) |encoding| {
-        bytes = try encoding.of.decode(at.memory, text) orelse return e.fail(at, index, .content_encoding, .{ .content_encoding = encoding.name });
+        bytes = try encoding.of.decode(at.memory, text) orelse return e.fail(at, index, dialect.Keyword.content_encoding.name(), .{ .content_encoding = encoding.name });
         try e.consumed(bytes.len);
     }
     const media_type = c.media_type orelse return;
     const s = &at.slots.items[index];
     const root: ?Root = if (c.schema) |n| .{ .node = n, .scope = s.scope } else null;
-    const outcome = try document(e, at, bytes, root) orelse return e.fail(at, index, .content_media_type, .{ .content_media_type = media_type });
+    const outcome = try document(e, at, bytes, root) orelse return e.fail(at, index, dialect.Keyword.content_media_type.name(), .{ .content_media_type = media_type });
     switch (outcome) {
         .valid => {},
         .undecided => s.undecide(),
-        .invalid => try e.fail(at, index, .content_schema, .content_schema),
+        .invalid => try e.fail(at, index, dialect.Keyword.content_schema.name(), .content_schema),
     }
 }
 
@@ -747,10 +759,8 @@ fn document(e: *Evaluator, at: *Location, bytes: []const u8, root: ?Root) Error!
     defer e.close(inner);
     const roots: []const Root = if (root) |*r| r[0..1] else &.{};
     try e.open(inner, roots);
-    if (inner.wantsEncoding(e.program)) {
-        const whole = strand.json.parseLeaky(Value, at.memory, bytes, parsing) catch |err| return notRead(err);
-        inner.encoding = try encodingOf(e, inner, whole);
-    }
+    const wants = inner.wants(e.program);
+    if (wants.any()) try readWhole(e, inner, wants, strand.json.parseLeaky(Value, at.memory, bytes, parsing) catch |err| return notRead(err));
     strand.json.parseLeakySeeded(Read{ .e = e, .at = inner }, at.memory, bytes, parsing) catch |err| return notRead(err);
     return if (root == null) .valid else inner.outcome(0);
 }
@@ -829,7 +839,7 @@ fn typeChecks(e: *Evaluator, at: *Location, kind: Kind, number: ?Number) Error!v
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, typeCause(ins, kind, number));
+                try e.fail(at, @intCast(si), ins.name(), typeCause(ins, kind, number));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
@@ -950,7 +960,7 @@ fn member(e: *Evaluator, at: *Location, compound: anytype, key: []const u8) !voi
             .property_names => |n| switch (try nameOutcome(e, n, s.scope, key)) {
                 .valid => {},
                 .undecided => s.undecide(),
-                .invalid => try e.fail(at, slot, ins.keyword, .{ .property_names = key }),
+                .invalid => try e.fail(at, slot, ins.name(), .{ .property_names = key }),
             },
             else => {},
         };
@@ -1048,10 +1058,16 @@ fn encodeHeld(e: *Evaluator, at: *const Location, compound: anytype, held: anyty
     return encodingOf(e, at, whole);
 }
 
+/// Keeps of `value`, the one at `at`, what its slots want.
+pub fn readWhole(e: *Evaluator, at: *Location, wants: Location.Wants, value: Value) Error!void {
+    if (wants.encoding) at.encoding = try encodingOf(e, at, value);
+    if (wants.value) at.whole = value;
+}
+
 /// `value`'s canonical encoding, in `at`'s memory. It is held, so the digits
 /// its numbers have past their spelling are bounded over the whole validation,
 /// and it counts as read: many are canceled as soon as text is.
-pub fn encodingOf(e: *Evaluator, at: *const Location, value: Value) Error![]const u8 {
+fn encodingOf(e: *Evaluator, at: *const Location, value: Value) Error![]const u8 {
     e.expanded +|= canonical.expansion(value, e.limits.exponent);
     if (aegis.units.Bytes(usize).fromRaw(e.expanded).compare(e.limits.state) == .gt) return error.TooLarge;
     const encoding = canonical.encodeAlloc(at.memory, value, e.limits.exponent) catch |err| return unread(err);
@@ -1088,14 +1104,17 @@ fn child(e: *Evaluator, at: *Location, inner: *Location, compound: anytype, appl
         return;
     }
     try e.open(inner, applied.roots);
+    const wants = inner.wants(e.program);
     if (held) |h| {
-        if (inner.wantsEncoding(e.program)) inner.encoding = h.encoding;
+        if (wants.encoding) inner.encoding = h.encoding;
+        if (wants.value) inner.whole = try compound.readHeld(Value, .{ .start = h.start, .end = h.end });
         try compound.readHeldSeed(Read{ .e = e, .at = inner }, .{ .start = h.start, .end = h.end });
-    } else if (inner.wantsEncoding(e.program)) {
-        // A container's `const` or `enum`: the value is read whole once for
-        // its encoding, then streamed for everything else.
+    } else if (wants.any()) {
+        // A `const`, an `enum` or a keyword of the caller's: the value is read
+        // whole once for it, then streamed for everything else.
         const passed = try compound.hold();
-        inner.encoding = try encodeHeld(e, inner, compound, passed);
+        if (wants.value) try e.consumed(passed.end -| passed.start);
+        try readWhole(e, inner, wants, try compound.readHeld(Value, passed));
         try compound.readHeldSeed(Read{ .e = e, .at = inner }, passed);
     } else {
         try compound.elementSeed(Read{ .e = e, .at = inner });
@@ -1201,7 +1220,7 @@ fn finishObject(e: *Evaluator, at: *Location) Error!void {
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, try objectCause(e, at, info, s, ins));
+                try e.fail(at, @intCast(si), ins.name(), try objectCause(e, at, info, s, ins));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
@@ -1225,7 +1244,7 @@ fn finishArray(e: *Evaluator, at: *Location) Error!void {
                 else => true,
             };
             if (!pass) {
-                try e.fail(at, @intCast(si), ins.keyword, arrayCause(at, s, ins));
+                try e.fail(at, @intCast(si), ins.name(), arrayCause(at, s, ins));
                 // Collecting, every keyword that fails is said.
                 if (!e.collect) break;
             }
@@ -1275,7 +1294,7 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
             },
             .not => {
                 switch (at.slots.items[at.links.items[link]].outcome) {
-                    .valid => try e.fail(at, index, ins.keyword, .not),
+                    .valid => try e.fail(at, index, ins.name(), .not),
                     .undecided => s.undecide(),
                     .invalid => {},
                 }
@@ -1298,6 +1317,10 @@ fn settle(e: *Evaluator, at: *Location) Error!void {
                 // Applies only where its member is present.
                 if (at.container == .object and present(info, s, dep.name)) try require(e, at, index, link);
                 link += 1;
+            },
+            .own_keyword => |own| if (s.outcome != .invalid or e.collect) {
+                if (try own.of.vtable.check(own.of, at.memory, ins.value, &at.whole.?)) |why| // read whole for it
+                    try e.fail(at, index, own.token, .{ .own_keyword = .{ .name = own.of.name, .reason = why } });
             },
             // Each over its own kind of container only.
             .unevaluated_items => if (at.tracking and at.container == .array) try unevaluated(e, at, index, ins),
@@ -1327,7 +1350,7 @@ fn anyOf(e: *Evaluator, at: *Location, index: u32, first: u32, count: usize) Err
     const found = tally(at, s, first, count);
     if (found.valid > 0) return;
     if (found.undecided > 0) return s.undecide();
-    try e.fail(at, index, .any_of, .any_of);
+    try e.fail(at, index, dialect.Keyword.any_of.name(), .any_of);
     for (0..count) |k| try adopt(e, at, index, first + @as(u32, @intCast(k)));
 }
 
@@ -1337,7 +1360,7 @@ fn oneOf(e: *Evaluator, at: *Location, index: u32, first: u32, count: usize) Err
     const found = tally(at, s, first, count);
     if (found.valid <= 1 and found.undecided > 0) return s.undecide();
     if (found.valid == 1) return;
-    try e.fail(at, index, .one_of, .{ .one_of = try validBranches(e, at, at.links.items[first..][0..count]) });
+    try e.fail(at, index, dialect.Keyword.one_of.name(), .{ .one_of = try validBranches(e, at, at.links.items[first..][0..count]) });
     if (found.valid == 0) for (0..count) |k| try adopt(e, at, index, first + @as(u32, @intCast(k)));
 }
 
@@ -1350,7 +1373,7 @@ fn byDiscriminator(e: *Evaluator, at: *Location, index: u32, first: u32, d: Prog
         .missing, .other => null,
     };
     if (branch) |k| return require(e, at, index, first + k);
-    try e.fail(at, index, .discriminator, .{ .discriminator = .{ .property = d.property, .found = tag } });
+    try e.fail(at, index, dialect.Keyword.discriminator.name(), .{ .discriminator = .{ .property = d.property, .found = tag } });
 }
 
 /// Judges what nothing evaluated of the container by the slot's
@@ -1371,7 +1394,7 @@ fn unevaluated(e: *Evaluator, at: *Location, index: u32, ins: Program.Instructio
         if (!e.collect or positions.items.len >= e.limits.errors) break;
         try positions.append(at.memory, j);
     };
-    if (refused) try e.fail(at, index, ins.keyword, if (ins.op == .unevaluated_items)
+    if (refused) try e.fail(at, index, ins.name(), if (ins.op == .unevaluated_items)
         .{ .unevaluated_items = try e.keepAll(at, u64, positions.items) }
     else
         .{ .unevaluated_properties = try membersAt(e, at, positions.items) });

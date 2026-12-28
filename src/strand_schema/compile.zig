@@ -55,6 +55,11 @@ pub const Options = struct {
     /// whatever `formats` says; the first of two with one name is the one.
     /// The schema keeps the pointers.
     own_formats: []const *const custom.Format = &.{},
+    /// Keywords of the caller's own, each asserted in the schemas that have it;
+    /// the first of two with one name is the one. An instance's value a schema
+    /// with one applies to is read whole, as `const` reads it. The schema keeps
+    /// the pointers.
+    own_keywords: []const *const custom.Keyword = &.{},
     /// `contentEncoding`, `contentMediaType` and `contentSchema` annotations, as
     /// every draft has them, or asserted: a string is decoded from one of RFC
     /// 4648's encodings, is JSON where the media type says so, and the document
@@ -63,8 +68,8 @@ pub const Options = struct {
     content: enum { annotate, assert } = .annotate,
     /// A member of a schema that means nothing in its draft is an annotation,
     /// as every draft has it, and more often a misspelled keyword: `.report`
-    /// lists each in `Program.unknown`, and each `format` strand has no
-    /// recognizer of. A schema nothing reaches is not compiled, nor listed.
+    /// lists each in `Program.unknown`, but the caller's own, and each `format`
+    /// strand has no recognizer of. A schema nothing reaches is not compiled, nor listed.
     unknown_keywords: enum { ignore, report } = .ignore,
     /// A `pattern` or `patternProperties` spectra cannot run in linear time
     /// (a backreference, a lookbehind, a nested lookaround): refused with
@@ -126,6 +131,7 @@ pub const Diagnostics = struct {
 /// what `options.entries` names, at least one, from the loader.
 pub fn compile(arena: std.mem.Allocator, io: std.Io, root: ?*const Value, options: Options) Error!Program {
     var r: Registry = .init(arena, io, options.loader, options.limits);
+    r.own_keywords = options.own_keywords;
     var c: Compiler = .{ .arena = arena, .registry = &r, .limits = options.limits, .options = options };
     return c.run(root, options) catch |err| {
         if (options.diagnostics) |d| c.diagnose(d, err);
@@ -184,6 +190,8 @@ const Compiler = struct {
     /// What is being compiled, for a diagnostic.
     at: ?*const Value = null,
     keyword: ?Keyword = null,
+    /// The same for a keyword of the caller's.
+    own_keyword: ?[]const u8 = null,
     /// What its draft says of it.
     rules: dialect.Rules = .{},
     /// The node a cycle or a chain was found at.
@@ -278,9 +286,12 @@ const Compiler = struct {
         var present: std.EnumArray(Keyword, ?*const Value) = .initFill(null);
         c.rules = dialect.rules(scope.dialect);
         const hiding = c.rules.ref_alone and member(members, "$ref") != null;
+        var ops: std.ArrayList(Program.Instruction) = .empty;
         for (members) |*m| {
             const k, const vocabulary = dialect.keyword(scope.dialect, m.key) orelse {
-                if (!dialect.hasPlace(scope.dialect, m.key)) try c.unread(m.key, .keyword);
+                if (c.ownKeyword(scope, m.key)) |own| {
+                    if (!hiding) try c.ownInstruction(&ops, own, &m.value);
+                } else if (!dialect.hasPlace(scope.dialect, m.key)) try c.unread(m.key, .keyword);
                 continue;
             };
             if (hiding and k != .ref) continue;
@@ -293,7 +304,6 @@ const Compiler = struct {
             }
             present.set(k, &m.value);
         }
-        var ops: std.ArrayList(Program.Instruction) = .empty;
         try c.keywords(&present, scope, &ops);
         std.sort.insertion(Program.Instruction, ops.items, {}, cheaper);
         var names: Program.Names = .empty;
@@ -317,6 +327,34 @@ const Compiler = struct {
         done.names = names;
         done.seen = seen;
         try c.instructions.appendSlice(c.arena, ops.items);
+    }
+
+    /// The keyword of the caller's that `name` is in `scope`.
+    fn ownKeyword(c: *const Compiler, scope: Scope, name: []const u8) ?*const custom.Keyword {
+        for (c.options.own_keywords) |own| {
+            if (!std.mem.eql(u8, own.name, name)) continue;
+            const vocabulary = own.vocabulary orelse return own;
+            for (scope.own_vocabularies) |on| if (std.mem.eql(u8, on, vocabulary)) return own;
+        }
+        return null;
+    }
+
+    fn ownInstruction(c: *Compiler, ops: *std.ArrayList(Program.Instruction), own: *const custom.Keyword, v: *const Value) Error!void {
+        const name = try c.token(own.name);
+        if (!own.vtable.accept(own, v)) {
+            c.own_keyword = name;
+            return error.Invalid;
+        }
+        try ops.append(c.arena, .{ .keyword = null, .value = v, .op = .{ .own_keyword = .{ .of = own, .token = name } } });
+    }
+
+    /// `name` as a JSON Pointer's token.
+    fn token(c: *Compiler, name: []const u8) Error![]const u8 {
+        if (std.mem.findAny(u8, name, "~/") == null) return name;
+        var escaped: std.Io.Writer.Allocating = .init(c.arena);
+        Location.writeToken(&escaped.writer, name) catch return error.OutOfMemory;
+        try c.hold(escaped.written().len);
+        return escaped.written();
     }
 
     /// `name`'s entry in `names`, made the first time.
@@ -725,17 +763,9 @@ const Compiler = struct {
         if (c.options.unknown_keywords == .ignore) return;
         const at = c.memo.get(c.at.?).?.raw(); // what is being compiled is a node
         const info = c.nodes.items[at];
-        const token = switch (kind) {
-            .format => Keyword.format.name(),
-            .keyword => token: {
-                if (std.mem.findAny(u8, name, "~/") == null) break :token name;
-                var escaped: std.Io.Writer.Allocating = .init(c.arena);
-                Location.writeToken(&escaped.writer, name) catch return error.OutOfMemory;
-                break :token escaped.written();
-            },
-        };
-        try c.hold(info.place.absoluteLength(info.base, token));
-        try c.unknown.append(c.arena, .{ .location = try info.place.absolute(c.arena, info.base, token), .name = name, .kind = kind });
+        const last = if (kind == .format) Keyword.format.name() else try c.token(name);
+        try c.hold(info.place.absoluteLength(info.base, last));
+        try c.unknown.append(c.arena, .{ .location = try info.place.absolute(c.arena, info.base, last), .name = name, .kind = kind });
     }
 
     fn earlier(_: void, a: Program.Unknown, b: Program.Unknown) bool {
@@ -893,7 +923,7 @@ const Compiler = struct {
             d.set(what, &.{c.registry.failed});
             return;
         }
-        const keyword_name: ?[]const u8 = if (c.culprit == null) if (c.keyword) |k| k.name() else null else null;
+        const keyword_name: ?[]const u8 = if (c.culprit == null) if (c.keyword) |k| k.name() else c.own_keyword else null;
         d.set(what, &.{scope.place.absolute(c.arena, scope.base, keyword_name) catch scope.base});
     }
 };
@@ -986,7 +1016,7 @@ fn compiled(arena: std.mem.Allocator, text: []const u8, options: Options) Error!
 fn keywordsOf(arena: std.mem.Allocator, p: *const Program, n: Node) ![]const Keyword {
     const list = p.instructionsOf(n);
     const out = try arena.alloc(Keyword, list.len);
-    for (list, out) |ins, *o| o.* = ins.keyword;
+    for (list, out) |ins, *o| o.* = ins.keyword.?;
     return out;
 }
 

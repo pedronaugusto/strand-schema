@@ -106,6 +106,33 @@ std.debug.assert(!try schema.validate(io, scratch, strand.json, "\"nobody\"", .{
 ```
 <!-- END GENERATED -->
 
+So is a keyword of the caller's own, with a value each schema gives it and the instance's value whole.
+
+<!-- BEGIN GENERATED zig build docs -- keyword -->
+```zig
+const Value = strand.json.Value;
+const AtMostOne = struct {
+    fn accept(_: *const strand_schema.custom.Keyword, argument: *const Value) bool {
+        return argument.* == .array;
+    }
+    fn check(_: *const strand_schema.custom.Keyword, _: std.mem.Allocator, argument: *const Value, value: *const Value) error{OutOfMemory}!?[]const u8 {
+        if (value.* != .object) return null;
+        var found: usize = 0;
+        for (argument.array) |name| for (value.object) |member| {
+            if (name == .string and std.mem.eql(u8, name.string, member.key)) found += 1;
+        };
+        return if (found > 1) "only one of these may be there" else null;
+    }
+};
+const at_most_one: strand_schema.custom.Keyword = .{ .name = "atMostOne", .vtable = &.{ .accept = AtMostOne.accept, .check = AtMostOne.check } };
+
+var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"atMostOne\": [\"file\", \"url\"]}", .{ .own_keywords = &.{&at_most_one} });
+defer schema.deinit();
+std.debug.assert(try schema.validate(io, scratch, strand.json, "{\"file\": \"a\"}", .{}));
+std.debug.assert(!try schema.validate(io, scratch, strand.json, "{\"file\": \"a\", \"url\": \"b\"}", .{}));
+```
+<!-- END GENERATED -->
+
 OpenAPI 3.0's schemas name no draft, so `.dialect` chooses it. A `discriminator` chooses the branch
 of a `oneOf` or an `anyOf`, and a failure is that branch's own.
 

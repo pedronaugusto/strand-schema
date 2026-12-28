@@ -50,6 +50,7 @@ pub fn main(init: std.process.Init) !void {
     try entries(gpa, io, scratch.allocator());
     try content(gpa, io, scratch.allocator());
     try unknown(gpa, io);
+    try keyword(gpa, io, scratch.allocator());
     try parsed(gpa, io, scratch.allocator());
 }
 
@@ -172,4 +173,33 @@ fn parsed(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void 
     std.debug.assert(try schema.validateValue(io, scratch, place, .{}));
 
     // --- README:parsed ---
+}
+
+/// A keyword of the program's own: an object's members at most one of which may
+/// be there.
+fn keyword(gpa: std.mem.Allocator, io: std.Io, scratch: std.mem.Allocator) !void {
+    // --- README:keyword ---
+
+    const Value = strand.json.Value;
+    const AtMostOne = struct {
+        fn accept(_: *const strand_schema.custom.Keyword, argument: *const Value) bool {
+            return argument.* == .array;
+        }
+        fn check(_: *const strand_schema.custom.Keyword, _: std.mem.Allocator, argument: *const Value, value: *const Value) error{OutOfMemory}!?[]const u8 {
+            if (value.* != .object) return null;
+            var found: usize = 0;
+            for (argument.array) |name| for (value.object) |member| {
+                if (name == .string and std.mem.eql(u8, name.string, member.key)) found += 1;
+            };
+            return if (found > 1) "only one of these may be there" else null;
+        }
+    };
+    const at_most_one: strand_schema.custom.Keyword = .{ .name = "atMostOne", .vtable = &.{ .accept = AtMostOne.accept, .check = AtMostOne.check } };
+
+    var schema = try strand_schema.Schema.compile(gpa, io, strand.json, "{\"atMostOne\": [\"file\", \"url\"]}", .{ .own_keywords = &.{&at_most_one} });
+    defer schema.deinit();
+    std.debug.assert(try schema.validate(io, scratch, strand.json, "{\"file\": \"a\"}", .{}));
+    std.debug.assert(!try schema.validate(io, scratch, strand.json, "{\"file\": \"a\", \"url\": \"b\"}", .{}));
+
+    // --- README:keyword ---
 }

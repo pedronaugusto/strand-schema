@@ -91,12 +91,21 @@ pub const Name = struct {
 };
 
 pub const Instruction = struct {
-    /// The keyword it was compiled from, which a keyword location names.
-    keyword: dialect.Keyword,
+    /// The keyword it was compiled from; null for one of the caller's.
+    keyword: ?dialect.Keyword,
     /// The keyword's value in the schema, what a failure reports of it.
     value: *const strand.json.Value,
     op: Op,
+
+    /// The keyword's name, as a keyword location has it.
+    pub fn name(i: Instruction) []const u8 {
+        return if (i.keyword) |k| k.name() else i.op.own_keyword.token;
+    }
 };
+
+/// A keyword of the caller's in a schema, and its name as a JSON Pointer's
+/// token.
+pub const OwnKeyword = struct { of: *const custom.Keyword, token: []const u8 };
 
 /// JSON's types as `type` names them; `integer` is a number with no
 /// fractional part, or in draft 04 and OpenAPI 3.0 one written with none.
@@ -161,6 +170,8 @@ pub const Op = union(enum) {
     /// A format of the caller's, always asserted.
     own_format: *const custom.Format,
     content: Content,
+    /// A keyword of the caller's, asked with the value read whole.
+    own_keyword: OwnKeyword,
     min_items: u64,
     max_items: u64,
     unique_items,
@@ -225,7 +236,7 @@ pub const Op = union(enum) {
             .prefix_items, .items, .contains, .properties, .pattern_properties, .unchecked_members, .additional_properties, .property_names => 5,
             .ref, .dynamic_ref, .recursive_ref => 6,
             .all_of, .any_of, .one_of, .discriminated, .not, .conditional, .dependent_schemas => 7,
-            .content => 8,
+            .content, .own_keyword => 8,
             .unevaluated_items, .unevaluated_properties => 9,
         };
     }

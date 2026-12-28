@@ -12,6 +12,7 @@ const Location = @import("Location.zig");
 const Loader = @import("Loader.zig");
 const metaschemas = @import("metaschemas.zig");
 const dialect = @import("dialect.zig");
+const custom = @import("custom.zig");
 
 const Value = strand.json.Value;
 /// An object's member, as `Value` holds it.
@@ -59,6 +60,8 @@ pub const Scope = struct {
     /// The vocabularies its meta-schema turns on: the dialect's own, or a
     /// custom meta-schema's `$vocabulary`.
     vocabularies: Vocabularies,
+    /// Those of its vocabularies that keywords of the caller's are of, by URI.
+    own_vocabularies: []const []const u8 = &.{},
     /// `$recursiveAnchor: true` at a resource's root (2019-09).
     recursive_anchor: bool = false,
     /// Its place in its resource, which begins at a document's root or an
@@ -71,6 +74,7 @@ const Around = struct {
     base: []const u8,
     dialect: Dialect,
     vocabularies: Vocabularies,
+    own_vocabularies: []const []const u8 = &.{},
     /// The place of the schema it is in, null for a document's root, and the
     /// JSON Pointer from there, as written.
     outer: ?*const Location.Place = null,
@@ -119,6 +123,8 @@ pub const Registry = struct {
     io: std.Io,
     loader: ?*Loader,
     limits: Limits,
+    /// Keywords of the caller's, whose vocabularies a meta-schema may name.
+    own_keywords: []const *const custom.Keyword = &.{},
     /// Each resource's root, by its absolute URI with no fragment.
     resources: std.StringHashMapUnmanaged(*const Value) = .empty,
     /// Each `$anchor`, `$dynamicAnchor` and identifier that is a fragment, by its
@@ -259,6 +265,7 @@ pub const Registry = struct {
             .base = scope.base,
             .dialect = scope.dialect,
             .vocabularies = scope.vocabularies,
+            .own_vocabularies = scope.own_vocabularies,
             .outer = scope.place,
             .path = try r.arena.dupe(u8, text[from..]),
             .pointed = true,
@@ -289,7 +296,7 @@ pub const Registry = struct {
         if (r.subschemas > r.limits.subschemas) return error.TooLarge;
         const place = try r.arena.create(Location.Place);
         place.* = .{ .outer = around.outer, .path = around.path };
-        var scope: Scope = .{ .base = around.base, .dialect = around.dialect, .vocabularies = around.vocabularies, .place = place };
+        var scope: Scope = .{ .base = around.base, .dialect = around.dialect, .vocabularies = around.vocabularies, .own_vocabularies = around.own_vocabularies, .place = place };
         const members = switch (value.*) {
             .object => |m| m,
             else => {
@@ -340,7 +347,7 @@ pub const Registry = struct {
         try r.scopes.put(r.arena, value, scope);
         for (members) |*m| {
             const s = dialect.shape(scope.dialect, m.key) orelse continue;
-            const inner: Around = .{ .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .outer = place, .pointed = around.pointed };
+            const inner: Around = .{ .base = scope.base, .dialect = scope.dialect, .vocabularies = scope.vocabularies, .own_vocabularies = scope.own_vocabularies, .outer = place, .pointed = around.pointed };
             switch (s) {
                 .one => try r.indexOne(&m.value, inner, &.{.{ .name = m.key }}),
                 .list => try r.indexList(&m.value, inner, m.key),
@@ -379,6 +386,7 @@ pub const Registry = struct {
         if (Dialect.fromUri(text)) |d| {
             scope.dialect = d;
             scope.vocabularies = dialect.defaults(d);
+            scope.own_vocabularies = &.{};
             return;
         }
         r.meta_depth += 1;
@@ -393,10 +401,12 @@ pub const Registry = struct {
         r.failed = reading;
         scope.dialect = meta.scope.dialect;
         scope.vocabularies = meta.scope.vocabularies;
+        scope.own_vocabularies = meta.scope.own_vocabularies;
         if (!dialect.rules(meta.scope.dialect).vocabularies or meta.value.* != .object) return;
         const vocabularies = member(meta.value.object, "$vocabulary") orelse return;
         if (vocabularies.* != .object) return error.Invalid;
         scope.vocabularies = .empty;
+        var own: std.ArrayList([]const u8) = .empty;
         for (vocabularies.object) |entry| {
             const required = switch (entry.value) {
                 .boolean => |b| b,
@@ -404,8 +414,17 @@ pub const Registry = struct {
             };
             if (dialect.vocabularyFromUri(meta.scope.dialect, entry.key)) |v| {
                 scope.vocabularies.insert(v);
+            } else if (r.hasKeywordsOf(entry.key)) {
+                try own.append(r.arena, entry.key);
             } else if (required) return error.UnsupportedVocabulary;
         }
+        scope.own_vocabularies = own.items;
+    }
+
+    /// Whether a keyword of the caller's is of the vocabulary at `address`.
+    fn hasKeywordsOf(r: *const Registry, address: []const u8) bool {
+        for (r.own_keywords) |own| if (own.vocabulary) |v| if (std.mem.eql(u8, v, address)) return true;
+        return false;
     }
 
     /// `value` if it is a schema (an object or a boolean), `steps` below

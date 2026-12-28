@@ -184,7 +184,7 @@ as the schema is compiled and may refuse it, and a check of an instance's value 
 which gives null or the reason it fails. It gets the value read whole, so that value is held as
 one of `const` is, within `Limits.allocation`; a schema with none holds nothing. A keyword may
 name a vocabulary: a meta-schema may then require it, and turns the keyword on or leaves it out,
-as `$vocabulary` does for the others. An own keyword cannot take the name of one the draft has.
+as `$vocabulary` does for the others. Where a draft has a keyword of that name, the draft's is the one read.
 
 Neither is a second path. A format is an instruction beside the built-in one; the keywords are
 instructions that run at the value's end with the rest, and fail as the rest do.

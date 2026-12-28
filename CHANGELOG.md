@@ -16,7 +16,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Program.Op` has new tags, and a switch over every one names them too: `Program.Op.own_format`, a
   format of the caller's; `Program.Op.written_type`, a `type` whose `integer` is a matter of spelling;
   `Program.Op.discriminated`, a `oneOf` or `anyOf` beside a `discriminator`; `Program.Op.content`, the
-  content keywords asserted.
+  content keywords asserted; `Program.Op.own_keyword`, a keyword of the caller's.
+- `Program.Instruction.keyword` is `?dialect.Keyword`, null for a keyword of the caller's, and
+  `Program.Instruction.name` gives either's name.
 - `Dialect` has new members, `Dialect.draft4`, `Dialect.draft6` and `Dialect.openapi3_0`, and
   `Dialect.uri` returns `?[]const u8`, null for the last. `$schema` naming draft-04 or draft-06 was
   `error.UnknownDialect`, and is read in that draft.
@@ -32,6 +34,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of a `oneOf` that are valid. `output.Cause.write` writes the sentence.
 - `Schema.Options.own_formats`: formats of the caller's own (`custom.Format`), of strings or of numbers,
   asserted wherever a schema names them. One with a built-in format's name stands in its place.
+- `Schema.Options.own_keywords`: keywords of the caller's own (`custom.Keyword`), each a function that takes
+  the value a schema gives it and one that checks an instance's value. One may be of a vocabulary, which a
+  meta-schema's `$vocabulary` may then require. `Schema.Cause` has `own_keyword`, its name and its reason.
 - Drafts 04 and 06, by `$schema` or `Schema.Options.dialect`, their meta-schemas built in: draft-04's `id`,
   its `exclusiveMinimum` and `exclusiveMaximum` as flags, and its `integer`, which `1.0` is not.
 - OpenAPI 3.0's schema object, by `Schema.Options.dialect` alone: `nullable`, and `discriminator` with its

@@ -193,8 +193,10 @@ fn judge(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, source: anyty
         aegis.assert.invariant(e.depth == 0 and e.frames == 0 and e.state == 0, "a validation gives back every slot and byte of state it charged");
     }
     try e.open(at, &.{.{ .node = options.entry orelse s.program.root, .scope = null }});
-    // The root's own `const` or `enum`: the instance read whole once.
-    if (at.wantsEncoding(&s.program)) at.encoding = try evaluate.encodingOf(&e, at, try source.whole());
+    // The root's own `const` or `enum`, or keyword of the caller's: the
+    // instance read whole once.
+    const wants = at.wants(&s.program);
+    if (wants.any()) try evaluate.readWhole(&e, at, wants, try source.whole());
     try source.read(evaluate.Read{ .e = &e, .at = at });
     const outcome = at.outcome(0);
     const valid = outcome != .invalid;

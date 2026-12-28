@@ -75,6 +75,8 @@ pub const Cause = union(enum) {
     one_of: []const u64,
     /// The member a `discriminator` reads names no branch.
     discriminator: Unnamed,
+    /// A keyword of the caller's refuses the value.
+    own_keyword: Refusal,
     /// The schema that must not be valid is.
     not,
     /// The items nothing evaluated and their schema refuses, by position, at
@@ -112,6 +114,9 @@ pub const Cause = union(enum) {
         /// A string that names no branch.
         text: []const u8,
     };
+
+    /// A keyword of the caller's, by its name, and what it says is wrong.
+    pub const Refusal = struct { name: []const u8, reason: []const u8 };
 
     /// `member` is there and requires `missing`, which is not.
     pub const Dependent = struct { member: []const u8, missing: []const u8 };
@@ -214,6 +219,11 @@ pub const Cause = union(enum) {
                     },
                 }
             },
+            .own_keyword => |own| {
+                try quote(w, own.name);
+                try w.writeAll(" refuses the value: ");
+                try cut(w, own.reason);
+            },
             .not => try w.writeAll("the value is valid against the schema of not"),
             .unevaluated_items => |items| {
                 try w.writeAll("no keyword allows the items at ");
@@ -264,7 +274,7 @@ fn quote(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     if (n < text.len) try w.writeAll("...");
 }
 
-/// A number's text, its first `shown_bytes` where it is longer.
+/// `text` as it stands, its first `shown_bytes` where it is longer.
 fn cut(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     const n = shown(text);
     try w.writeAll(text[0..n]);
@@ -306,6 +316,7 @@ test "a cause reads as a sentence with its values" {
     try expectSentence("the value is none of 1, \"a\", null, an array of 0", .{ .@"enum" = &.{ .{ .number = "1" }, .{ .string = "a" }, .null_value, .{ .array = &.{} } } });
     try expectSentence("the object lacks \"b\", which \"a\" requires", .{ .dependent_required = &.{.{ .member = "a", .missing = "b" }} });
     try expectSentence("3 items are valid against contains, where at least 1 and at most 2 must be", .{ .contains = .{ .min = 1, .max = 2, .found = 3 } });
+    try expectSentence("\"even\" refuses the value: 3 is odd", .{ .own_keyword = .{ .name = "even", .reason = "3 is odd" } });
     try expectSentence("the member \"pet\" names no schema: \"Cow\"", .{ .discriminator = .{ .property = "pet", .found = .{ .text = "Cow" } } });
     try expectSentence("the value is valid against more than one schema of oneOf, those at 0, 2", .{ .one_of = &.{ 0, 2 } });
 }

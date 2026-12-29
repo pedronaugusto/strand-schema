@@ -129,7 +129,6 @@ const testing = std.testing;
 const expect = @import("shakedown").expect;
 
 fn expectDecoded(e: Encoding, text: []const u8, want: ?[]const u8) !void {
-    errdefer std.debug.print("{s} {s}\n", .{ @tagName(e), text });
     const got = try e.decode(testing.allocator, text) orelse return testing.expect(want == null);
     defer testing.allocator.free(got);
     try testing.expectEqualStrings(want orelse return error.TestUnexpectedResult, got);

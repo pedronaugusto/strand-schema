@@ -22,9 +22,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Program.Instruction.keyword` is `?dialect.Keyword`, null for a keyword of the caller's: write
   `instruction.name()` (`Program.Instruction.name`) for either's name.
 - `dialect.Dialect`, also `Dialect` and `registry.Dialect`, has new members, `Dialect.draft4`,
-  `Dialect.draft6` and `Dialect.openapi3_0`: a switch over every one names them too. `Dialect.uri` returns
-  `?[]const u8`, null for the last: write `d.uri().?` for a draft. `$schema` naming draft-04 or draft-06 was
+  `Dialect.draft6` and `Dialect.openapi3_0`: a switch over every one names them too. `dialect.Dialect.uri`,
+  also `registry.Dialect.uri`, returns `?[]const u8`, null for the last: write `d.uri().?` for a draft. `$schema` naming draft-04 or draft-06 was
   `error.UnknownDialect`, and is read in that draft.
+- `metaschemas.all` has draft-04's and draft-06's documents too: a program that counts on its length or on a
+  place in it finds a document by its `uri`.
 - `dialect.Keyword` has OpenAPI 3.0's own: `dialect.Keyword.nullable`, `dialect.Keyword.discriminator`,
   `dialect.Keyword.xml`, `dialect.Keyword.external_docs` and `dialect.Keyword.example`. A switch over every
   one names them too.

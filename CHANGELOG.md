@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Breaking
 
 - `Schema.Record` has a new field with no default, `Schema.Record.cause`: a program that makes one gives
@@ -75,6 +77,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `output.write`: a validation's errors or annotations as JSON in 2020-12's `flag`, `basic` or `detailed`
   output. `Schema.Record.entered` and `Schema.Annotation.entered` name the schemas passed through.
 - `dialect.Rules` and `dialect.rules`: what a draft says of a schema past which keywords it has.
+
+### Changed
+
+- Pins aegis 0.7.0, strand 0.19.0, xenoglyph 0.8.0, uplink 0.16.0, spectra 0.3.0 and almanac 0.3.0.
 
 ## [0.2.2] - 2026-12-28
 

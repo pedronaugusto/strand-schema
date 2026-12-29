@@ -14,7 +14,7 @@ const Limits = @import("Limits.zig");
 const Loader = @import("Loader.zig");
 
 const Value = strand.json.Value;
-const Member = strand.json.Member;
+const Member = strand.core.Pair([]const u8, Value);
 const Registry = registry.Registry;
 const Scope = registry.Scope;
 

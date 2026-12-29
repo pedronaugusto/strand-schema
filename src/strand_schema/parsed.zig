@@ -10,7 +10,7 @@ const strand = @import("strand");
 const Limits = @import("Limits.zig");
 
 const Value = strand.json.Value;
-const Member = strand.json.Member;
+const Member = strand.core.Pair([]const u8, Value);
 const Bytes = aegis.units.Bytes(usize);
 
 /// Why a tree is not read.

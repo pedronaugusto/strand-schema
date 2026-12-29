@@ -134,7 +134,7 @@ test "hostname: labels as RFC 1123 builds them, and each limit broken" {
                     try out.append(testing.allocator, if (c == '-' and k == 3 and out.items[out.items.len - 1] == '-') 'a' else c);
                 }
             }
-            try testing.expect(net.isHostname(out.items) == (out.items.len <= 253));
+            try testing.expect(net.isHostname(out.items, .idna) == (out.items.len <= 253));
             // A label past 63, a leading hyphen, an underscore: refused.
             var broken = try out.clone(testing.allocator);
             defer broken.deinit(testing.allocator);
@@ -143,7 +143,7 @@ test "hostname: labels as RFC 1123 builds them, and each limit broken" {
                 1 => try broken.insert(testing.allocator, 0, '-'),
                 else => try broken.insert(testing.allocator, gen.intRange(s, usize, 0, broken.items.len), '_'),
             }
-            try testing.expect(!net.isHostname(broken.items));
+            try testing.expect(!net.isHostname(broken.items, .idna));
         }
     }.one, .{ .cases = 3000, .seed = 0x1123 });
 }

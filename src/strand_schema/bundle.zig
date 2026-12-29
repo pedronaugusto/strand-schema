@@ -127,7 +127,7 @@ fn failed(r: *const Registry, options: Options, at: ?*const Value, err: Error) E
         d.set(what, &.{r.failed});
         return err;
     };
-    // glint-ignore: Z026 -- with no memory for the location, the document's URI is what is said
+    // With no memory for the location, the document's URI is what is said.
     d.set(what, &.{scope.place.absolute(r.arena, scope.base, null) catch scope.base});
     return err;
 }

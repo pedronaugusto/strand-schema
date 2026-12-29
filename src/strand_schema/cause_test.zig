@@ -8,7 +8,6 @@ const Schema = @import("Schema.zig");
 
 const testing = std.testing;
 const Cause = Schema.Cause;
-const Value = strand.json.Value;
 
 /// The records of `instance`, which `schema` refuses.
 fn refused(a: std.mem.Allocator, schema: []const u8, comptime Format: type, instance: []const u8, limits: @FieldType(Schema.Options, "limits")) ![]const Schema.Record {

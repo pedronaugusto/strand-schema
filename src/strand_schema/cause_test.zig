@@ -133,10 +133,10 @@ test "the lists a cause holds are bounded: at most Limits.errors named, and char
     try testing.expectEqualSlices(u64, &.{ 0, 1 }, some[0].cause.unevaluated_items);
     const none = try refused(a, "{\"unevaluatedItems\": false}", strand.json, "[1, 2, 3, 4]", .{ .errors = 0 });
     try expect.equal(0, none.len);
-    // 200 names missing at 16 bytes each are more than 2 KiB.
+    // 400 names missing, at 8 bytes each where a pointer has 4, are more than 2 KiB.
     var text: std.ArrayList(u8) = .empty;
     try text.appendSlice(a, "{\"required\": [\"n\"");
-    for (0..199) |i| try text.print(a, ", \"n{d}\"", .{i});
+    for (0..399) |i| try text.print(a, ", \"n{d}\"", .{i});
     try text.appendSlice(a, "]}");
     var s = try Schema.compile(a, testing.io, strand.json, text.items, .{ .limits = .{ .state = .fromRaw(2048) } });
     defer s.deinit();

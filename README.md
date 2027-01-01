@@ -251,7 +251,7 @@ std.debug.assert(std.mem.eql(u8, schema.unknown()[0].location, "urn:strand:schem
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/strand-schema#v0.4.0"`, and strand beside it
+`zig fetch --save "git+https://github.com/pedronaugusto/strand-schema#v0.5.0"`, and strand beside it
 at the version strand_schema's `build.zig.zon` pins, so that a program builds one strand.
 
 ## Using it

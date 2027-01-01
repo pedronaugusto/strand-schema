@@ -1,6 +1,6 @@
 .{
     .name = .strand_schema,
-    .version = "0.4.0",
+    .version = "0.5.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xabbce5e723a695fd,
     .paths = .{
@@ -56,8 +56,8 @@
             .lazy = true,
         },
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.0#d05613a8c09b7247e22fd6b85ea745d596ff228c",
-            .hash = "shakedown-0.11.0-BR8U4-rzJwDEJvOC3zgB6VopjUc96zF5qt0oCDVq_Jh7",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.1#45d549f6bdcd0cd3dee449fc81463c0097022162",
+            .hash = "shakedown-0.11.1-BR8U46RYKQDpyMmTZqdEyzToplQBkpSJou8hAzCmpspZ",
         },
     },
     .tools = .{

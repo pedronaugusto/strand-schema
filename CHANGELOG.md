@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Breaking
 
 - strand-schema is on strand 0.21 and uplink 0.18: a program that uses either beside it moves to it.
@@ -16,7 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Pins strand 0.21.0 and uplink 0.18.0; development on preflight 0.28.1.
+- Pins strand 0.21.0 and uplink 0.18.0; developed on preflight 0.28.1.
 
 ## [0.4.0] - 2026-12-31
 

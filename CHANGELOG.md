@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - strand-schema is on strand 0.21 and uplink 0.18: a program that uses either beside it moves to it.
+- A schema with a value JSON has none of is `error.UnsupportedValue` in every format: bytes, a key that is no text
+  and a value under a CBOR tag were `error.Invalid`. `Diagnostics.what` names them.
+- An instance with a YAML node under a tag the core schema lacks is `error.UnexpectedType`, as one under a CBOR tag
+  is, where it was `error.UnsupportedValue`.
 
 ### Changed
 

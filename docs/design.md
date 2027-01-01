@@ -28,6 +28,8 @@ Out, by decision:
   read a value a second time, which strand's readers of those cannot do.
 - A NaN or an infinity, which JSON has no number for: `UnsupportedValue`, in a schema, and in
   an instance where a schema applies to the value or it is compared.
+- Bytes, a key that is no text and a value under a tag, which JSON has none of either:
+  `UnsupportedValue` in a schema, `UnexpectedType` in such an instance.
 - Fetching remote schemas: the caller's loader does it.
 
 Not there yet: CDDL for CBOR.

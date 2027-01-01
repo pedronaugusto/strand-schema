@@ -89,7 +89,12 @@ pub fn compile(gpa: std.mem.Allocator, io: std.Io, comptime Format: type, docume
     // The parse borrows what it reads, so it reads the schema's own copy.
     const owned = try a.dupe(u8, document);
     root.* = Format.parseLeaky(strand.json.Value, a, owned, .{ .limits = options.limits.document(owned.len) }) catch |err|
-        return compiler.refuse(options, if (err == error.UnsupportedValue) error.UnsupportedValue else registry.unparsed(err));
+        return compiler.refuse(options, switch (err) {
+            // A `strand.json.Value` takes every value JSON has, so a type it
+            // does not expect is one JSON has none of.
+            error.UnsupportedValue, error.UnexpectedType => error.UnsupportedValue,
+            else => registry.unparsed(err),
+        });
     return .{ .arena = arena, .program = try compiler.compile(a, io, root, options), .limits = options.limits };
 }
 
@@ -144,7 +149,8 @@ fn free(arena: *std.heap.ArenaAllocator) void {
 /// `ini`, `dotenv`, `urlencoded`) cannot, and do not compile here.
 ///
 /// A number is read by its value in every spelling its format allows (`0x10`,
-/// `.5`, `1_000`); a NaN or an infinity is `error.UnsupportedValue`. Both hold
+/// `.5`, `1_000`); a NaN or an infinity is `error.UnsupportedValue`, and bytes
+/// or a value under a tag, which JSON has none of, `error.UnexpectedType`. All hold
 /// where a schema applies to the value, or it is compared: of any other the
 /// syntax alone is checked.
 pub fn validate(s: *const Schema, io: std.Io, scratch: std.mem.Allocator, comptime Format: type, instance: []const u8, options: ValidateOptions) ValidateError(Format)!bool {
@@ -569,7 +575,7 @@ test "a number is its value in every spelling its format allows, in an instance 
     }
 }
 
-test "a NaN or an infinity is refused by name, in an instance and in a schema" {
+test "a NaN, an infinity and a value of a kind JSON has none of are refused by name, in an instance and in a schema" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const a = state.allocator();
@@ -585,6 +591,11 @@ test "a NaN or an infinity is refused by name, in an instance and in a schema" {
             errdefer std.debug.print("{s}: {s}\n", .{ @typeName(case[0]), text });
             try expect.failure(error.UnsupportedValue, s.validate(testing.io, a, case[0], case[1], .{}));
         }
+        // A value of a kind JSON has none of is no number either.
+        inline for (.{ .{ strand.yaml, "!celsius 21" }, .{ strand.cbor, "\xc1\x00" }, .{ strand.cbor, "\x41\x00" } }) |case| {
+            errdefer std.debug.print("{s}: {s}\n", .{ @typeName(case[0]), text });
+            try expect.failure(error.UnexpectedType, s.validate(testing.io, a, case[0], case[1], .{}));
+        }
         // A literal of ZON's that is no number is malformed, not too large.
         try expect.failure(error.SyntaxError, s.validate(testing.io, a, strand.zon, "12ab", .{}));
     }
@@ -595,7 +606,7 @@ test "a NaN or an infinity is refused by name, in an instance and in a schema" {
     // No schema applies to `b`, and what it says decides nothing.
     try testing.expect(try s.validate(testing.io, a, strand.json.json5, "{a: 1, b: NaN}", .{}));
     try testing.expect(try s.validate(testing.io, a, strand.json, "{\"b\": 1e5000}", .{}));
-    const unsupported = "a NaN or an infinity, which JSON has no number for, or a YAML node under a tag its core schema lacks";
+    const unsupported = "a value JSON has none of: a NaN or an infinity, bytes, a key that is no text, or a value under a tag";
     inline for (.{
         .{ strand.json.json5, "{minimum: Infinity}", "minimum" },
         .{ strand.json.json5, "{enum: [1, NaN]}", "enum" },
@@ -608,10 +619,21 @@ test "a NaN or an infinity is refused by name, in an instance and in a schema" {
         try testing.expectEqualStrings("urn:strand:schema#/" ++ case[2], d.location());
         try testing.expectEqualStrings(unsupported, d.what);
     }
-    // A YAML node under a tag the core schema lacks is no number, and the same words name it.
-    var d: Diagnostics = .{};
-    try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, strand.yaml, "const: !celsius 21", .{ .diagnostics = &d }));
-    try testing.expectEqualStrings(unsupported, d.what);
+    // Nor has JSON a value under a tag, bytes, or a key that is no text, and the same words name them.
+    inline for (.{
+        .{ strand.yaml, "const: !celsius 21" },
+        .{ strand.yaml, "title: !city Porto\ntype: string" },
+        .{ strand.cbor, "\xa1\x65const\xc1\x00" },
+        .{ strand.cbor, "\xa1\x65const\x41\x00" },
+        .{ strand.cbor, "\xa1\x01\x02" },
+    }) |case| {
+        errdefer std.debug.print("{s}: {s}\n", .{ @typeName(case[0]), case[1] });
+        var d: Diagnostics = .{};
+        try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, case[0], case[1], .{ .diagnostics = &d }));
+        try testing.expectEqualStrings(unsupported, d.what);
+    }
+    // What its format does not read is malformed.
+    try expect.failure(error.Invalid, compile(testing.allocator, testing.io, strand.yaml, "const: [21", .{}));
     // Where the format's own number has no JSON spelling, before any keyword is read.
     try expect.failure(error.UnsupportedValue, compile(testing.allocator, testing.io, strand.cbor, "\xa1\x67minimum\xf9\x7c\x00", .{}));
 }

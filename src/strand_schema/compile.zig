@@ -86,9 +86,10 @@ pub const Error = error{
     /// Not a schema its draft allows: a keyword's value of the wrong kind,
     /// a malformed reference or identifier, a document that is not JSON.
     Invalid,
-    /// A NaN or an infinity, which JSON has no number for: a keyword's, or
-    /// any in a ZON, CBOR or MessagePack document. Also a YAML node under a
-    /// tag YAML's core schema lacks.
+    /// A value JSON has none of. A NaN or an infinity: a keyword's, or any
+    /// in a ZON, CBOR or MessagePack document. Anywhere in a document: bytes,
+    /// a key that is no text, and a value under a tag, CBOR's or one YAML's
+    /// core schema lacks.
     UnsupportedValue,
     /// A `$schema` naming a meta-schema strand neither has nor can load.
     UnknownDialect,
@@ -152,7 +153,7 @@ pub fn refuse(options: Options, err: Error) Error {
 pub fn reason(err: Error) []const u8 {
     return switch (err) {
         error.Invalid => "not a schema its draft allows",
-        error.UnsupportedValue => "a NaN or an infinity, which JSON has no number for, or a YAML node under a tag its core schema lacks",
+        error.UnsupportedValue => "a value JSON has none of: a NaN or an infinity, bytes, a key that is no text, or a value under a tag",
         error.UnknownDialect => "a $schema naming no meta-schema strand has or can load",
         error.UnsupportedVocabulary => "a required vocabulary strand does not know",
         error.UnresolvedReference => "a reference to no schema",

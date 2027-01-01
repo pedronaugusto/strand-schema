@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
+### Breaking
+
+- strand-schema is on uplink 0.19: a program that uses it beside strand-schema moves to it.
+
+### Changed
+
+- Pins uplink 0.19.0; developed on preflight 0.28.1.
+
 ## [0.5.0] - 2027-01-01
 
 ### Breaking
